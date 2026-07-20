@@ -128,8 +128,10 @@ def linearize(model: str, altitude_ft: float, kcas: float, gamma_deg: float = 0.
         cols.append((fp - fm) / dx)
     A = np.column_stack(cols)
 
-    up = dict(u0); up[ELEVATOR] += elevator_step
-    um = dict(u0); um[ELEVATOR] -= elevator_step
+    up = dict(u0)
+    up[ELEVATOR] += elevator_step
+    um = dict(u0)
+    um[ELEVATOR] -= elevator_step
     _, bp, _ = _evaluate(fdm, x0, up, alt0)
     _, bm, _ = _evaluate(fdm, x0, um, alt0)
     B = ((bp - bm) / (2 * elevator_step)).reshape(4, 1)
