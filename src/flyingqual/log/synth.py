@@ -55,7 +55,7 @@ def cruise_input(t: np.ndarray, amplitude: float = 0.03, seed: int = 0):
 
 
 def _simulate(sys: StateSpace, u: np.ndarray, dt: float, process_noise: float = 0.0,
-              seed: int = 0) -> np.ndarray:
+              seed: int = 0, x0: np.ndarray | None = None) -> np.ndarray:
     from scipy.linalg import expm
 
     n = sys.n_states
@@ -67,6 +67,8 @@ def _simulate(sys: StateSpace, u: np.ndarray, dt: float, process_noise: float = 
 
     rng = np.random.default_rng(seed)
     x = np.zeros((len(u), n))
+    if x0 is not None:
+        x[0] = np.asarray(x0, float).ravel()[:n]
     for k in range(1, len(u)):
         x[k] = Ad @ x[k - 1] + (Bd @ np.atleast_1d(u[k - 1]))
         if process_noise:
@@ -81,7 +83,8 @@ def synth_log(sys: StateSpace, u0_fps: float = 100.0, duration_s: float = 90.0,
               imu_rate_hz: float = 50.0, aetr_rate_hz: float = 25.0,
               gyro_noise_deg_s: float = 0.3, att_noise_deg: float = 0.15,
               process_noise: float = 0.0, stagger: bool = True,
-              seed: int = 0, n_doublets: int = 8) -> FlightLog:
+              seed: int = 0, n_doublets: int = 8,
+              x0: np.ndarray | None = None) -> FlightLog:
     dt = 1.0 / max(att_rate_hz, imu_rate_hz, aetr_rate_hz) / 8.0
     t = np.arange(0.0, duration_s, dt)
 
@@ -94,7 +97,7 @@ def synth_log(sys: StateSpace, u0_fps: float = 100.0, duration_s: float = 90.0,
     else:
         raise ValueError(f"unknown input_kind {input_kind!r}")
 
-    x = _simulate(sys, u, dt, process_noise=process_noise, seed=seed)
+    x = _simulate(sys, u, dt, process_noise=process_noise, seed=seed, x0=x0)
     rng = np.random.default_rng(seed + 1)
 
     def sample(rate_hz, offset_s):
@@ -144,23 +147,66 @@ def synth_log(sys: StateSpace, u0_fps: float = 100.0, duration_s: float = 90.0,
             "A": sys.A.copy(), "B": sys.B.copy(), "u0_fps": u0_fps,
             "input_kind": input_kind, "process_noise": process_noise,
             "gyro_noise_deg_s": gyro_noise_deg_s, "stagger_s": off,
+            "x0": None if x0 is None else np.asarray(x0, float).copy(),
+            "regime": "transient" if (x0 is not None and not process_noise) else
+                      ("ambient" if process_noise else "forced"),
         },
     )
 
 
-def planted_longitudinal(wn_sp=4.0, zeta_sp=0.6, wn_ph=0.25, zeta_ph=0.08,
-                         u0_fps=100.0, m_de=-12.0) -> StateSpace:
-    g = 32.174
-    z_w = -2.0 * zeta_sp * wn_sp + 0.0
-    m_q = -2.0 * zeta_sp * wn_sp - z_w
-    m_w = -(wn_sp ** 2 + z_w * m_q) / u0_fps
-    x_u = -2.0 * zeta_ph * wn_ph
-    z_u = -(wn_ph ** 2) * u0_fps / g
-    A = np.array([
+G_FPS2 = 32.174
+
+
+def _longitudinal_A(x_u, z_u, z_w, m_w, m_q, u0_fps, g=G_FPS2):
+    return np.array([
         [x_u, 0.0, 0.0, -g],
         [z_u, z_w, u0_fps, 0.0],
         [0.0, m_w, m_q, 0.0],
         [0.0, 0.0, 1.0, 0.0],
     ])
+
+
+def planted_longitudinal(wn_sp=4.0, zeta_sp=0.6, wn_ph=0.25, zeta_ph=0.08,
+                         u0_fps=100.0, m_de=-12.0, tol=1e-9) -> StateSpace:
+    # the textbook formulas miss zeta_ph by 25-94%, so solve for the derivatives
+    from scipy.optimize import least_squares
+
+    target = np.polymul([1.0, 2 * zeta_sp * wn_sp, wn_sp ** 2],
+                        [1.0, 2 * zeta_ph * wn_ph, wn_ph ** 2])
+
+    def residual(p):
+        x_u, z_u, z_w, m_w, m_q = p
+        return np.poly(_longitudinal_A(x_u, z_u, z_w, m_w, m_q, u0_fps)) - target
+
+    guess = np.array([
+        -2.0 * zeta_ph * wn_ph,
+        -(wn_ph ** 2) * u0_fps / G_FPS2,
+        -2.0 * zeta_sp * wn_sp,
+        -(wn_sp ** 2) / u0_fps,
+        -2.0 * zeta_sp * wn_sp,
+    ])
+    sol = least_squares(residual, guess, xtol=1e-15, ftol=1e-15, gtol=1e-15)
+    A = _longitudinal_A(*sol.x, u0_fps)
+
+    got = np.polyval(np.abs(residual(sol.x)), 1.0)
+    if np.max(np.abs(residual(sol.x))) > 1e-6 * max(1.0, np.max(np.abs(target))):
+        raise RuntimeError(
+            f"could not place the requested modes (residual {got:.2e}); "
+            "the requested (wn, zeta) pair may not be reachable by this structure"
+        )
+
     B = np.array([[0.0], [0.0], [m_de], [0.0]])
-    return StateSpace(A, B, state_names=("u", "w", "q", "theta"), input_names=("elevator",))
+    sys = StateSpace(A, B, state_names=("u", "w", "q", "theta"),
+                     input_names=("elevator",))
+
+    from ..lti import pair_eigenvalues
+    osc = sorted((m for m in pair_eigenvalues(sys.eig()) if m.is_oscillatory),
+                 key=lambda m: m.wn_rad_s)
+    if len(osc) != 2:
+        raise RuntimeError(f"expected two oscillatory modes, got {len(osc)}")
+    ph, sp = osc
+    for name, got_v, want in (("wn_ph", ph.wn_rad_s, wn_ph), ("zeta_ph", ph.zeta, zeta_ph),
+                              ("wn_sp", sp.wn_rad_s, wn_sp), ("zeta_sp", sp.zeta, zeta_sp)):
+        if abs(got_v - want) > max(tol, 1e-6 * abs(want)):
+            raise RuntimeError(f"planted {name}={got_v:.6g}, requested {want:.6g}")
+    return sys
