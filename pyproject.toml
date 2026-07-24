@@ -4,34 +4,49 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flyingqual"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Open-source flying-qualities assessment that ships its own error bars"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 authors = [{ name = "Tianhao Shao" }]
 keywords = ["flight-dynamics", "flying-qualities", "handling-qualities", "MIL-F-8785C",
-            "ADS-33", "jsbsim", "control", "aerospace"]
+            "ADS-33", "jsbsim", "ardupilot", "system-identification", "control", "aerospace"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = ["numpy>=1.24", "scipy>=1.10"]
+
+[project.urls]
+Source = "https://github.com/bobshao/flyingqual"
+Issues = "https://github.com/bobshao/flyingqual/issues"
 
 [project.optional-dependencies]
 jsbsim = ["jsbsim>=1.2"]
 plot = ["matplotlib>=3.7"]
 dev = ["pytest>=7", "hypothesis>=6", "sympy>=1.12", "ruff>=0.5", "matplotlib>=3.7", "jsbsim>=1.2"]
 
+[tool.setuptools.dynamic]
+version = { attr = "flyingqual.__version__" }
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+flyingqual = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+filterwarnings = ["error::RuntimeWarning"]
 
 [tool.ruff]
 line-length = 100
