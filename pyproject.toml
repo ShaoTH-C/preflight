@@ -52,6 +52,9 @@ flyingqual = ["py.typed"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 filterwarnings = ["error::RuntimeWarning"]
+markers = [
+    "slow: end-to-end planted-truth runs. Deselect with -m 'not slow'; CI runs them.",
+]
 
 [tool.ruff]
 line-length = 100

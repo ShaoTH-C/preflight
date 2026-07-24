@@ -523,6 +523,7 @@ def fit_log(source: FlightLog | ResampledLog, rate_hz: float | None = None,
 
 
 def _equation_error_omega_n(rl: ResampledLog) -> float:
+    # biased, only here so a test can show it
     q = rl.signals["q_rad_s"]
     de = rl.signals["elevator"] - np.mean(rl.signals["elevator"])
     X = np.column_stack([q[1:-1], q[:-2], de[1:-1], de[:-2], np.ones(q.size - 2)])
