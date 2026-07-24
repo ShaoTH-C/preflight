@@ -114,3 +114,30 @@ def test_quiet_log_produces_no_axis_entry(plant):
     a = audit(synth_log(plant, input_kind="quiet", duration_s=60.0))
     assert "elevator" not in a.axes
     assert a.verdict.refused("zeta_sp") is not None
+
+
+def test_forcing_a_fit_on_a_cruise_log_gives_a_confidently_wrong_answer(plant):
+    from flyingqual.log.identify import fit_log
+
+    truth = 4.0
+    errors = []
+    for seed in range(8):
+        log = synth_log(plant, duration_s=90.0, input_kind="cruise", seed=seed)
+        got = fit_log(log, coherence_gate=0.0)
+        if isinstance(got.wn_rad_s, float):
+            errors.append((got.wn_rad_s - truth) / truth)
+
+    assert len(errors) >= 6, "expected most seeds to produce some answer once ungated"
+    errors = np.array(errors)
+    assert errors.min() < -0.2 and errors.max() > 1.0, (
+        f"expected wild errors in both directions, got {errors.min():+.2f} to "
+        f"{errors.max():+.2f}")
+    assert np.mean(np.abs(errors) >= 0.5) >= 0.25, "expected many to be off by half or more"
+
+
+def test_and_the_gate_stops_every_one_of_them(plant):
+    from flyingqual.log.identify import fit_log
+
+    for seed in range(8):
+        log = synth_log(plant, duration_s=90.0, input_kind="cruise", seed=seed)
+        assert isinstance(fit_log(log).wn_rad_s, Unavailable), seed
