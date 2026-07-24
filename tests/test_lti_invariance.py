@@ -177,3 +177,44 @@ def test_construction_rejects_shape_errors():
         StateSpace(np.eye(3), np.zeros((2, 1)))
     with pytest.raises(ValueError):
         StateSpace(np.eye(3), np.zeros((3, 1)), C=np.zeros((1, 2)))
+
+
+def test_residue_path_agrees_with_the_per_frequency_solve():
+    worst = 0.0
+    for _ in range(60):
+        n = int(RNG.integers(2, 9))
+        A = RNG.standard_normal((n, n)) - 2.0 * np.eye(n)
+        sys = StateSpace(A, RNG.standard_normal((n, 2)), RNG.standard_normal((3, n)),
+                         RNG.standard_normal((3, 2)))
+        w = np.logspace(-2, 2, 200)
+        grid = sys.freqresp(1j * w, 1, 1)
+        one_at_a_time = np.array([sys.freqresp(np.array([s]), 1, 1)[0] for s in 1j * w])
+        worst = max(worst, float(np.max(np.abs(grid - one_at_a_time)
+                                        / np.abs(one_at_a_time))))
+    assert worst < 1e-10, worst
+
+
+def test_a_defective_matrix_falls_back_instead_of_returning_garbage():
+    J = np.array([[-1.0, 1.0, 0.0], [0.0, -1.0, 1.0], [0.0, 0.0, -1.0]])
+    sys = StateSpace(J, np.array([[0.0], [0.0], [1.0]]), np.array([[1.0, 0.0, 0.0]]))
+    w = np.logspace(-2, 2, 500)
+    got = sys.freqresp(1j * w, 0, 0)
+    exact = 1.0 / (1j * w + 1.0) ** 3
+    assert np.max(np.abs(got - exact) / np.abs(exact)) < 1e-12
+
+
+def test_freqresp_keeps_the_shape_it_was_given():
+    A = _longitudinal_A()
+    sys = StateSpace(A, np.array([[0.0], [-1.0], [-12.0], [0.0]]))
+    assert sys.freqresp(1j * 1.0).shape == (1,)
+    assert sys.freqresp(1j * np.linspace(0.1, 10, 50)).shape == (50,)
+    grid = np.logspace(-2, 2, 40).reshape(4, 10)
+    assert sys.freqresp(1j * grid).shape == (4, 10)
+
+
+def test_d_term_reaches_the_residue_path():
+    A = -np.diag([1.0, 2.0, 3.0])
+    D = np.array([[0.7]])
+    sys = StateSpace(A, np.ones((3, 1)), np.ones((1, 3)), D)
+    w = np.logspace(2, 4, 64)
+    assert np.allclose(sys.freqresp(1j * w, 0, 0)[-1], 0.7, atol=1e-3)

@@ -50,13 +50,26 @@ class StateSpace:
         w = np.linalg.eigvals(self.A)
         return w[np.lexsort((w.imag, w.real))]
 
+    _MODAL_MIN_POINTS = 8
+    # above this the residue form loses digits
+    _MODAL_MAX_COND = 1e8
+
     def freqresp(self, s: complex | np.ndarray, i_out: int = 0, i_in: int = 0) -> np.ndarray:
         s = np.atleast_1d(np.asarray(s, complex))
+        d = self.D[i_out, i_in]
+        if s.size >= self._MODAL_MIN_POINTS:
+            lam, V = np.linalg.eig(self.A)
+            if np.linalg.cond(V) < self._MODAL_MAX_COND:
+                r = (self.C[i_out].astype(complex) @ V) * np.linalg.solve(
+                    V, self.B[:, i_in].astype(complex))
+                flat = s.ravel()[:, None] - lam[None, :]
+                return ((r[None, :] / flat).sum(axis=1) + d).reshape(s.shape)
+
         n = self.n_states
         out = np.empty(s.shape, complex)
         for k, sk in enumerate(s.ravel()):
             x = np.linalg.solve(sk * np.eye(n) - self.A, self.B[:, i_in])
-            out.flat[k] = self.C[i_out] @ x + self.D[i_out, i_in]
+            out.flat[k] = self.C[i_out] @ x + d
         return out
 
     def bode(self, w_rad_s: np.ndarray, i_out: int = 0, i_in: int = 0):
