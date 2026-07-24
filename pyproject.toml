@@ -31,8 +31,10 @@ Issues = "https://github.com/bobshao/flyingqual/issues"
 
 [project.optional-dependencies]
 jsbsim = ["jsbsim>=1.2"]
+ardupilot = ["pymavlink>=2.4"]
 plot = ["matplotlib>=3.7"]
-dev = ["pytest>=7", "hypothesis>=6", "sympy>=1.12", "ruff>=0.5", "matplotlib>=3.7", "jsbsim>=1.2"]
+dev = ["pytest>=7", "hypothesis>=6", "sympy>=1.12", "ruff>=0.5", "matplotlib>=3.7",
+       "jsbsim>=1.2", "pymavlink>=2.4"]
 
 [tool.setuptools.dynamic]
 version = { attr = "flyingqual.__version__" }
