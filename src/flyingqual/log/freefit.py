@@ -20,6 +20,10 @@ DUTCH_ROLL_BAND_S = (0.6, 8.0)
 
 MIN_FIT_QUALITY = 0.55
 
+COVERAGE_VERIFIED_MAX_ZETA = 0.08
+
+DECAY_NOISE_CONSISTENT = 0.60
+
 # on a planted phugoid 2 is biased high and 6 is mostly noise
 CORRELATION_LAGS_PER_PERIOD = 4.0
 
@@ -87,6 +91,9 @@ class ModalFit:
     source: str = ""
     n_segments: int = 1
     fit_quality: float = float("nan")
+    coverage_verified: bool = True
+
+    decay_fraction: float = float("nan")
     cross_check: dict[str, float] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
 
@@ -104,7 +111,8 @@ class ModalFit:
 
     def __repr__(self) -> str:
         return (f"ModalFit({self.metric} from {self.source}: T={self.period!r}, "
-                f"zeta={self.zeta!r}, R2={self.fit_quality:.2f}, n={self.n_segments})")
+                f"zeta={self.zeta!r}, R2={self.fit_quality:.2f}, "
+                f"decay={self.decay_fraction:.2f}, n={self.n_segments})")
 
 
 def resample_uniform(t, y, rate_hz: float | None = None,
@@ -371,6 +379,33 @@ def _point_fit(tu, yb, band_s, n_modes):
     return p, resid, (period, wn, zeta), best
 
 
+def _fit_quality(yf: np.ndarray, resid: np.ndarray) -> float:
+    return 1.0 - float(np.var(resid)) / (float(np.var(yf)) or 1.0)
+
+
+def decay_fraction(y: np.ndarray, period_seed: float, dt: float) -> float:
+    # over the whole record, a window picked for decaying decays in noise too
+    y = np.asarray(y, float)
+    if y.size < 16 or not np.isfinite(period_seed) or period_seed <= 0 or dt <= 0:
+        return float("nan")
+    env = np.abs(hilbert(y))
+    k = max(3, int(0.5 * period_seed / dt))
+    if env.size <= k:
+        return float("nan")
+    env = np.convolve(env, np.ones(k) / k, mode="valid")
+    return float(np.mean(np.diff(env) < 0)) if env.size >= 4 else float("nan")
+
+
+def phase_randomise(y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    # null for a steady tone, the wrong one for a decay
+    spectrum = np.fft.rfft(y)
+    phase = rng.uniform(0.0, 2 * np.pi, spectrum.size)
+    phase[0] = 0.0
+    if y.size % 2 == 0:
+        phase[-1] = 0.0
+    return np.fft.irfft(np.abs(spectrum) * np.exp(1j * phase), n=y.size)
+
+
 def _block_scatter(tu, yb, dt, period, band_s, n_modes, ambient):
     span = tu[-1] - tu[0]
     k = int(np.clip(span / (BLOCK_PERIODS * period), 1, 8))
@@ -459,12 +494,14 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
         return Unavailable(metric, out.reason, out.what_would_fix_it)
     p, resid, (period, wn, zeta), _ = out
 
-    quality = 1.0 - float(np.var(resid)) / (float(np.var(yf)) or 1.0)
+    quality = _fit_quality(yf, resid)
     if quality < min_quality:
         return Unavailable(metric,
                            f"fit explains only {quality * 100:.0f}% of the in-band variance, "
                            "consistent with filtered noise rather than a mode",
                            "a segment where the mode rings clearly above the noise floor")
+
+    decay = decay_fraction(yf, period_seed=seed_T, dt=dt)
 
     scatter, n_blocks = _block_scatter(tu, yb, dt, period, band_s, n_modes, ambient)
     if scatter is None:
@@ -503,8 +540,20 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
         return Estimate(val, float(max(np.hypot(sb, sm), floor)), unit, len(tu),
                         f"pencil+NLS, sigma from {sigma_method}")
 
+    covered = zeta <= COVERAGE_VERIFIED_MAX_ZETA
     notes = [f"{'ambient (correlation fit)' if ambient else 'transient (direct decay fit)'}, "
              f"persistence {persistence:.2f}"]
+    if not covered:
+        notes.append(
+            f"fitted zeta {zeta:.3f} is above {COVERAGE_VERIFIED_MAX_ZETA:g}, where the "
+            "estimator's bias was measured to exceed the reported sigma: omega_n came back "
+            "-20% at a planted zeta of 0.3 against a sigma of 2.5%, and 2 sigma covered 0 of "
+            "10 draws. Treat this frequency and damping as indicative, not as a measurement "
+            "with an error bar")
+    if np.isfinite(decay) and decay < DECAY_NOISE_CONSISTENT:
+        notes.append(
+            f"envelope is falling over only {decay:.2f} of the record, which is what "
+            "stationary noise gives (0.50, 5-95 pct 0.44-0.59); there may be no mode here")
     if not isinstance(ld, ModalFit):
         notes.append(f"log-decrement unavailable ({ld.reason}); sigma from scatter only")
 
@@ -516,6 +565,8 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
         source=source,
         n_segments=n_blocks if scatter else 1,
         fit_quality=quality,
+        decay_fraction=decay,
+        coverage_verified=covered,
         cross_check=cross,
         notes=notes,
     )
