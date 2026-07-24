@@ -14,6 +14,8 @@ NORMALISED_LIMIT = 1.0
 
 SATURATION_MARGIN = 0.02
 
+STUCK_CHANNEL_TRAVEL = 1e-6
+
 TRIM_MAX_Q_DEG_S = 2.0
 TRIM_MAX_ROLL_DEG = 8.0
 TRIM_MAX_ACCEL_MS2 = 0.35
@@ -116,10 +118,13 @@ def _channel(log: FlightLog, chan: str, fieldname: str):
 
 
 def _detect_units(values: np.ndarray) -> tuple[str, tuple[float, float]] | None:
+    # a stuck channel looks like either scale
     finite = values[np.isfinite(values)]
-    if not len(finite):
+    if len(finite) < 2:
         return None
     lo, hi = float(np.min(finite)), float(np.max(finite))
+    if hi - lo < STUCK_CHANNEL_TRAVEL * max(1.0, abs(hi)):
+        return None
     if lo >= 700.0 and hi <= 2300.0 and hi > 100.0:
         return "pwm_us", PWM_RANGE
     if max(abs(lo), abs(hi)) <= 1.5:
@@ -129,7 +134,7 @@ def _detect_units(values: np.ndarray) -> tuple[str, tuple[float, float]] | None:
 
 def _wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     if n <= 0:
-        return (0.0, 1.0)
+        return (float("nan"), float("nan"))
     p = k / n
     d = 1 + z * z / n
     c = (p + z * z / (2 * n)) / d
@@ -257,31 +262,41 @@ def trim_vs_airspeed(log: FlightLog, min_span_ms: float = 3.0,
 
 def saturation_stats(log: FlightLog,
                      margin: float = SATURATION_MARGIN) -> SaturationStats | Unavailable:
+    # one scale for all surfaces, a surface stuck on its stop has none of its own
     metric = "saturation"
     ch = log.channels.get("AETR")
     if ch is None:
         return Unavailable(metric, "no AETR channel, so no surface commands to check",
                            "enable AETR logging", Tier.PASSIVE)
 
+    surfaces = [n for n in ("Ail", "Elev", "Rudd", "Thr") if n in ch.data]
+    pooled = np.concatenate([np.asarray(ch.data[n], float) for n in surfaces]) \
+        if surfaces else np.array([])
+    shared = _detect_units(pooled)
+    if shared is None:
+        return Unavailable(
+            metric,
+            "the AETR surface columns have no recognisable scale: they are neither PWM "
+            "microseconds nor normalised, or nothing on them ever moved",
+            "check the log's control channels are being written and that at least one "
+            "surface moved during the flight", Tier.PASSIVE)
+
     per: dict[str, Estimate] = {}
     lims: dict[str, tuple[float, float]] = {}
     counts: dict[str, int] = {}
     notes: list[str] = []
-    unit_name = "unknown"
-    for name in ("Ail", "Elev", "Rudd", "Thr"):
-        if name not in ch.data:
-            continue
+    unit_name = shared[0]
+    for name in surfaces:
         vals = np.asarray(ch.data[name], float)
         vals = vals[np.isfinite(vals)]
         if len(vals) < 10:
             notes.append(f"{name}: fewer than 10 finite samples, skipped")
             continue
-        det = _detect_units(vals)
-        if det is None:
-            notes.append(f"{name}: units not recognised (range "
-                         f"{vals.min():.3g} to {vals.max():.3g}), skipped")
-            continue
-        unit_name, (lo, hi) = det
+        lo, hi = shared[1]
+        if float(np.max(vals) - np.min(vals)) < STUCK_CHANNEL_TRAVEL * max(1.0, abs(hi)):
+            notes.append(f"{name}: never moved ({vals[0]:.4g} throughout), so it is either "
+                         "unused or stuck; the saturation rate below is still measured "
+                         "against the shared scale")
         if name == "Thr" and unit_name == "normalised":
             lo = 0.0
         band = (hi - lo) * margin
@@ -293,7 +308,7 @@ def saturation_stats(log: FlightLog,
         counts[name] = n
 
     if not per:
-        return Unavailable(metric, "no surface channel had recognisable units",
+        return Unavailable(metric, "no surface channel had enough finite samples",
                            "check the log's control channels are being written", Tier.PASSIVE)
     return SaturationStats(per, lims, unit_name, counts, notes)
 
