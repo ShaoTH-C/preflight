@@ -210,6 +210,7 @@ def classify_point(point: Sequence[float] | np.ndarray,
                    n_draws: int = 2000,
                    input_sigma: float | Sequence[float] | np.ndarray = 0.0,
                    vertex_sigma_scale: float = 1.0,
+                   correlation: float = 0.0,
                    flip_fraction: float = DEFAULT_FLIP_FRACTION,
                    seed: int | None = 0) -> Classification:
     p = np.asarray(point, float).reshape(2)
@@ -217,6 +218,8 @@ def classify_point(point: Sequence[float] | np.ndarray,
         raise ValueError(f"n_draws must be positive, got {n_draws}")
     if vertex_sigma_scale < 0:
         raise ValueError("vertex_sigma_scale must be non-negative")
+    if not 0.0 <= correlation <= 1.0:
+        raise ValueError(f"correlation must be in [0, 1], got {correlation}")
     in_sigma = _as_sigma_vec(input_sigma)
     ordered = sorted(boundary_set.boundaries, key=lambda b: b.level)
 
@@ -237,9 +240,15 @@ def classify_point(point: Sequence[float] | np.ndarray,
     rng = np.random.default_rng(seed)
     pts = p + rng.normal(size=(n_draws, 2)) * in_sigma
 
+    # one draw for every Level, so they stay nested
+    shared = rng.standard_normal((n_draws, 1, 2)) if correlation > 0.0 else None
+
     level_of_draw = np.full(n_draws, len(_ORDER) - 1, dtype=int)
     for b in reversed(ordered):
-        v = b.vertices + rng.normal(size=(n_draws, b.n_vertices, 2)) * b.sigma * vertex_sigma_scale
+        s = b.sigma * vertex_sigma_scale
+        v = b.vertices + rng.normal(size=(n_draws, b.n_vertices, 2)) * s * _independent(correlation)
+        if shared is not None:
+            v = v + shared * s.mean(axis=0) * np.sqrt(correlation)
         inside = points_in_polygon(v, pts)
         level_of_draw = np.where(inside, _RANK[_level_verdict(b.level)], level_of_draw)
 
@@ -252,8 +261,13 @@ def classify_point(point: Sequence[float] | np.ndarray,
         margin_sigmas=margin,
         flip_fraction=flip_fraction,
         provisional=boundary_set.provisional,
-        note=boundary_set.name,
+        note=(f"{boundary_set.name}; tracing error {correlation:.0%} shared across the figure"
+              if correlation else boundary_set.name),
     )
+
+
+def _independent(correlation: float) -> float:
+    return float(np.sqrt(1.0 - correlation))
 
 
 def _scaled(b: TracedBoundary, scale: float) -> TracedBoundary:
