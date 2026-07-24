@@ -25,6 +25,9 @@ classifiers = [
 ]
 dependencies = ["numpy>=1.24", "scipy>=1.10"]
 
+[project.scripts]
+flyingqual = "flyingqual.cli:main"
+
 [project.urls]
 Source = "https://github.com/bobshao/flyingqual"
 Issues = "https://github.com/bobshao/flyingqual/issues"

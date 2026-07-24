@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import io
+import os
+import sys
+from contextlib import contextmanager, nullcontext, redirect_stdout
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -36,10 +40,28 @@ class LinearizationResult:
         return self.trim_residual < 1e-2 and self.theta_dot_row_error < 1e-6
 
 
-def _fdm(model: str, debug: int = 0):
+@contextmanager
+def _quiet_stdout():
+    # FGFDMExec prints a banner in its constructor, to sys.stdout and straight to fd 1
+    sys.stdout.flush()
+    saved = os.dup(1)
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, 1)
+        with redirect_stdout(io.StringIO()):
+            yield
+    finally:
+        sys.stdout.flush()
+        os.dup2(saved, 1)
+        os.close(devnull)
+        os.close(saved)
+
+
+def _fdm(model: str, debug: int = 0, quiet: bool = True):
     import jsbsim
 
-    fdm = jsbsim.FGFDMExec(None)
+    with _quiet_stdout() if quiet else nullcontext():
+        fdm = jsbsim.FGFDMExec(None)
     fdm.set_debug_level(debug)
     if not fdm.load_model(model):
         raise ValueError(f"JSBSim could not load model {model!r}")
@@ -47,8 +69,6 @@ def _fdm(model: str, debug: int = 0):
 
 
 def available_models() -> list[str]:
-    import os
-
     import jsbsim
 
     root = os.path.join(jsbsim.get_default_root_dir(), "aircraft")
