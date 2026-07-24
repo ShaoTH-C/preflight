@@ -11,6 +11,7 @@ from flyingqual.specdb import (
     BoundarySet,
     ScalarRequirement,
     TracedBoundary,
+    levels_defined,
     points_in_polygon,
 )
 
@@ -108,6 +109,18 @@ def classify_scalar(value: float,
         raise ValueError(f"value_sigma must be non-negative, got {value_sigma}")
 
     reqs.sort(key=lambda r: r.level)
+    levels = [r.level for r in reqs]
+    if len(set(levels)) != len(levels):
+        raise ValueError(f"ladder repeats a Level: {levels}; one requirement per Level")
+    metric = next(iter(metrics))
+    unreachable = sorted(lv for lv in levels_defined(metric) if lv < levels[0])
+    if unreachable:
+        raise ValueError(
+            f"{metric!r} is stated at Level(s) {unreachable} but this ladder starts at Level "
+            f"{levels[0]}, so {'that Level is' if len(unreachable) == 1 else 'those Levels are'} "
+            "unreachable and a better aircraft would be reported as a worse one. Build the "
+            "ladder with specdb.scalar_ladder(), which refuses rather than dropping a row."
+        )
     p_in = [_p_inside(float(value), float(value_sigma), r.lo, r.hi) for r in reqs]
     # Levels nest, a bad row would give a negative probability here
     p_cum = np.maximum.accumulate(np.asarray(p_in, float))
@@ -121,8 +134,11 @@ def classify_scalar(value: float,
 
     probs = _normalise(counts)
     margin = _scalar_margin(float(value), float(value_sigma), reqs)
-    disputed = [r for r in reqs if r.disputed]
     note = reqs[0].provenance.cite()
+    caveats = {r.note for r in reqs if r.note}
+    if caveats:
+        note += " | " + "; ".join(sorted(caveats))
+    disputed = [r for r in reqs if r.disputed]
     if disputed:
         note += " | DISPUTED: " + "; ".join(r.dispute_note for r in disputed)
 
