@@ -15,10 +15,17 @@ def test_the_expected_checks_are_all_reachable():
     ids = {c.id for c in CHECKS}
     assert ids == {
         "cfl", "diffusion_number", "divergence", "physics_regime",
-        "resolution_body", "resolution_bl", "blockage", "domain_upstream",
-        "domain_downstream", "geometry", "body_leakage", "statistics",
-        "shedding_peak", "force_consistency",
+        "resolution_body", "resolution_bl", "section_regime", "blockage",
+        "domain_upstream", "domain_downstream", "geometry", "body_leakage",
+        "statistics", "shedding_peak", "force_consistency", "multi_body",
+        "actuator_disc", "disc_resolution",
     }, ids
+
+
+def test_no_check_is_out_of_reach_of_the_probe_cases():
+    from checks import declared_ids  # noqa: E402
+
+    assert declared_ids() - {c.id for c in CHECKS} == set()
 
 
 def test_an_aerofoil_has_no_reynolds_number_where_everything_passes():

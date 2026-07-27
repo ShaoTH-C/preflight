@@ -122,6 +122,11 @@ class CaseSpec:
     def __post_init__(self):
         if self.kind == "external" and self.body is None:
             raise ValueError("external case needs a body")
+        # [] and None are the same case and have to hash the same
+        if not self.extra:
+            self.extra = None
+        if not self.disks:
+            self.disks = None
 
     @property
     def bodies(self) -> list[Body]:
