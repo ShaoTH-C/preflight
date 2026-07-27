@@ -77,14 +77,23 @@ def main(steps: int):
     print(f"     fx max rel {rel.max():.2e}   last py {fx_py[-1]:.6f} web {fx_web[-1]:.6f}")
     print(f"    div py {s.max_div:.2e}   web {web['max_div']:.2e}  ({SWEEPS} SOR sweeps)")
 
-    print("\nwhat the SOR budget buys (python is a direct solve, so it is the target)")
-    print(f"{'sweeps':>7} {'max|div|':>10} {'fx rel err':>11} {'u rel err':>10}")
+    print("\nwhat the SOR budget buys (python is a direct solve, so it is the target).")
+    print("'fx last' is the settled force, 'fx worst' is the peak over the run, which lands")
+    print("in the impulsive start. The iterative solve is cheap once the flow settles and")
+    print("expensive during the transient, so an averaging window that clips the transient")
+    print("inherits an error the field never shows.")
+    print(f"{'sweeps':>7} {'max|div|':>10} {'fx last':>10} {'fx worst':>10} {'u rel err':>10}")
     for sweeps in (4, 8, 16, 32, 64, 128, 400):
         w = run_web(spec, steps, sweeps)
-        fw = np.asarray(w["fx"])
+        fw = np.asarray(w["fx"], dtype=np.float64)
         uw = np.asarray(w["u"], dtype=np.float64).reshape(s.u.shape)
-        print(f"{sweeps:>7} {w['max_div']:>10.2e} "
-              f"{np.abs(fw - fx_py).max() / abs(fx_py[-1]):>11.2e} "
+        div = w["max_div"]
+        if div is None or not np.isfinite(uw).all():
+            print(f"{sweeps:>7} {'diverged':>10} {'-':>10} {'-':>10} {'-':>10}")
+            continue
+        print(f"{sweeps:>7} {div:>10.2e} "
+              f"{abs(fw[-1] - fx_py[-1]) / abs(fx_py[-1]):>10.2e} "
+              f"{np.abs(fw - fx_py).max() / abs(fx_py[-1]):>10.2e} "
               f"{np.abs(uw - s.u).max() / np.abs(s.u).max():>10.2e}")
 
 

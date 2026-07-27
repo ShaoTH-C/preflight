@@ -1,10 +1,9 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const CHROME = process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const PORT = Number(process.env.CDP_PORT ?? 9333);
 
 const url = process.argv[2];
 const expression = process.argv[3];
@@ -14,6 +13,7 @@ if (!url || !expression) {
 }
 
 const profile = mkdtempSync(join(tmpdir(), 'wakelab-cdp-'));
+// port 0, chrome writes the real one to DevToolsActivePort
 const chrome = spawn(CHROME, [
   '--headless=new',
   '--disable-gpu-sandbox',
@@ -21,7 +21,7 @@ const chrome = spawn(CHROME, [
   '--use-webgpu-adapter=swiftshader',
   '--disable-extensions',
   '--no-first-run',
-  `--remote-debugging-port=${PORT}`,
+  '--remote-debugging-port=0',
   `--user-data-dir=${profile}`,
   'about:blank',
 ], { stdio: 'ignore' });
@@ -32,16 +32,28 @@ const cleanup = () => {
 };
 process.on('exit', cleanup);
 
+async function port() {
+  for (let i = 0; i < 120; i++) {
+    try {
+      const line = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
+      if (line.trim()) return Number(line);
+    } catch { /* not written yet */ }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error('chrome never opened a debugging port');
+}
+
 async function targetSocket() {
+  const p = await port();
   for (let i = 0; i < 60; i++) {
     try {
-      const r = await fetch(`http://127.0.0.1:${PORT}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' });
+      const r = await fetch(`http://127.0.0.1:${p}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' });
       const t = await r.json();
       if (t.webSocketDebuggerUrl) return t.webSocketDebuggerUrl;
     } catch { /* chrome not listening yet */ }
     await new Promise((r) => setTimeout(r, 250));
   }
-  throw new Error('chrome never opened a debugging port');
+  throw new Error('chrome opened a port but never returned a target');
 }
 
 const ws = new WebSocket(await targetSocket());
