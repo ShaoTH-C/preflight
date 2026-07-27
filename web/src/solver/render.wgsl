@@ -103,6 +103,16 @@ fn sequential(t: f32) -> vec3f {
 const BODY = vec3f(51.0, 51.0, 51.0) / 255.0;
 const RULE = vec3f(51.0, 51.0, 51.0) / 255.0;
 
+const GRID_MIN_PX = 16.0;
+const GRID_INK = 0.12;
+
+fn gridCoverage(wx: f32, wy: f32, pxPerCell: f32) -> f32 {
+  let fx = fract(wx / V.h);
+  let fy = fract(wy / V.h);
+  let near = min(min(fx, 1.0 - fx), min(fy, 1.0 - fy)) * pxPerCell;
+  return 1.0 - smoothstep(0.0, 1.0, near);
+}
+
 @vertex
 fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
   var corner = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
@@ -133,6 +143,11 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let r = max(range[0], 1e-9);
   var rgb = diverging(value / r);
   if (V.field == 1u) { rgb = sequential(value / r); }
+
+  let pxPerCell = V.h * V.scale;
+  if (pxPerCell >= GRID_MIN_PX) {
+    rgb = mix(rgb, RULE, GRID_INK * gridCoverage(wx, wy, pxPerCell));
+  }
 
   rgb = mix(rgb, BODY, c);
   rgb = mix(rgb, RULE, 1.0 - smoothstep(0.0, 1.5 * w, abs(c - 0.5)));
