@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+from contract.contracts import CaseSpec, Result, Scalars, Series, SolverInfo
+from wakelab import analysis, geometry, validity
+from wakelab.forces import ControlVolume
+from wakelab.solver import VERSION, Solver
+
+STEADY_TOL = 1e-6
+
+
+def run(spec: CaseSpec, *, sample_every: int = 1, cv_pad: float = 2.5,
+        progress=None) -> Result:
+    s = Solver(spec)
+    cv = None
+    if spec.kind == "external":
+        try:
+            box = ControlVolume.around(spec.body.x, spec.body.y, spec.body.d,
+                                       s.h, s.nx, s.ny, cv_pad)
+            cv = ControlVolume(s.nx, s.ny, s.h, s.nu, box)
+        except ValueError:
+            cv = None  # no room for the box, force_consistency reports that
+
+    ts, cds, cls, divs, cd_cvs = [], [], [], [], []
+    prev_u = s.u.copy()
+    steady_rate = np.inf
+    t0 = time.time()
+
+    while s.t < spec.time.t_end:
+        fx, fy = s.step()
+        if s.step_count % sample_every == 0:
+            cd, cl = s.coefficients(fx, fy)
+            ts.append(s.t)
+            cds.append(cd)
+            cls.append(cl)
+            divs.append(s.max_div)
+            if cv is not None:
+                got = cv.force(s.u, s.v, s.p, s.dt * sample_every)
+                cd_cvs.append(s.coefficients(*got)[0] if got else np.nan)
+
+        if s.step_count % 500 == 0:
+            steady_rate = np.abs(s.u - prev_u).max() / (500 * s.dt)
+            prev_u = s.u.copy()
+            if progress:
+                progress(s, steady_rate)
+            if steady_rate < STEADY_TOL and s.t >= spec.time.t_stats_start:
+                break
+
+    t_arr = np.asarray(ts)
+    mask = t_arr >= spec.time.t_stats_start
+    stats = analysis.summarise(t_arr, cds, cls, mask)
+    steady = steady_rate < STEADY_TOL
+
+    cd_cv = None
+    if cd_cvs:
+        window = np.asarray(cd_cvs)[mask]
+        window = window[np.isfinite(window)]
+        if window.size:
+            cd_cv = float(window.mean())
+
+    scalars = Scalars(**{k: v for k, v in stats.items() if not k.startswith("_")})
+    if spec.kind == "external" and steady:
+        scalars.recirc_len = analysis.recirculation_length(
+            s.u, s.h, spec.body.x, spec.body.y, spec.body.d)
+        scalars.st = None
+
+    leak = None
+    if spec.kind == "external":
+        deep = s.chi_u > 0.99
+        leak = float(np.abs(s.u[deep]).max()) if deep.any() else None
+
+    v = validity.assess(
+        spec,
+        max_cfl=s.max_cfl,
+        max_div=float(np.max(divs)) if divs else 0.0,
+        diffusion_number=s.diffusion_number,
+        leak_max=leak,
+        area_raster=s.raster_area,
+        area_nominal=geometry.nominal_area(spec.body) if spec.kind == "external" else None,
+        cycles=stats.get("_cycles", 0.0),
+        prominence=stats.get("_prominence", 0.0),
+        steady=steady,
+        cd_pen=scalars.cd_mean,
+        cd_cv=cd_cv,
+    )
+
+    return Result(
+        spec_hash=spec.hash(),
+        solver=SolverInfo(name="wakelab", version=VERSION, backend="numpy"),
+        scalars=scalars,
+        series=Series(t=ts, cd=cds, cl=cls, div_max=divs),
+        validity=v,
+        perf={
+            "wall_s": time.time() - t0,
+            "steps": float(s.step_count),
+            "dt": s.dt,
+            "cd_cv": cd_cv if cd_cv is not None else float("nan"),
+            "steady_rate": float(steady_rate),
+        },
+    )

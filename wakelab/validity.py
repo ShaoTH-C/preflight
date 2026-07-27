@@ -1,0 +1,226 @@
+from __future__ import annotations
+
+import numpy as np
+
+from contract.contracts import Check, Validity
+from wakelab import refdata
+
+
+def _band(value, ok, marginal, higher_is_better):
+    if value is None or not np.isfinite(value):
+        return "INVALID"
+    if higher_is_better:
+        if value >= ok:
+            return "OK"
+        return "MARGINAL" if value >= marginal else "INVALID"
+    if value <= ok:
+        return "OK"
+    return "MARGINAL" if value <= marginal else "INVALID"
+
+
+def _resolution(spec, h):
+    d = spec.body.d
+    n_body = d / h
+    yield Check(
+        id="resolution_body",
+        status=_band(n_body, 20.0, 10.0, True),
+        measured=float(n_body),
+        threshold=">=20 cells across the body (>=10 marginal)",
+        note="a staircased body is a different body",
+        ref="PROVISIONAL: replace with the value the grid study earns",
+    )
+
+    delta = d / np.sqrt(spec.flow.re)  # laminar boundary layer scale
+    yield Check(
+        id="resolution_bl",
+        status=_band(delta / h, 3.0, 1.5, True),
+        measured=float(delta / h),
+        threshold=">=3 cells in delta ~ d/sqrt(Re)",
+        note="under ~1 cell the wall layer is not resolved and Cd is decided by the grid",
+        ref="PROVISIONAL",
+    )
+
+
+def _domain(spec):
+    d, dom = spec.body.d, spec.domain
+    yield Check(
+        id="blockage",
+        status=_band(d / dom.ly, 0.05, 0.10, False),
+        measured=float(d / dom.ly),
+        threshold="<=5% of the channel height (<=10% marginal)",
+        note="confinement accelerates the flow past the body and inflates Cd",
+        ref="standard wind-tunnel blockage practice",
+    )
+    yield Check(
+        id="domain_upstream",
+        status=_band(spec.body.x / d, 8.0, 4.0, True),
+        measured=float(spec.body.x / d),
+        threshold=">=8 d ahead of the body",
+        note="the inlet must sit outside the body's upstream influence",
+        ref="PROVISIONAL",
+    )
+    yield Check(
+        id="domain_downstream",
+        status=_band((dom.lx - spec.body.x) / d, 15.0, 8.0, True),
+        measured=float((dom.lx - spec.body.x) / d),
+        threshold=">=15 d behind the body",
+        note="a short tail lets the outflow condition reach back into the wake",
+        ref="PROVISIONAL",
+    )
+
+
+def _numerics(max_cfl, max_div, diffusion_number, u_inf, d):
+    yield Check(
+        id="cfl",
+        status=_band(max_cfl, 0.5, 0.9, False),
+        measured=float(max_cfl),
+        threshold="<=0.5 (<=0.9 marginal)",
+        note="measured over the run, not the value requested",
+        ref="explicit convective stability limit",
+    )
+    yield Check(
+        id="diffusion_number",
+        status=_band(diffusion_number, 0.1, 0.125, False),
+        measured=float(diffusion_number),
+        threshold="nu*dt/h^2 <= 0.1 (hard limit 0.125)",
+        note="AB2 with explicit diffusion; crossing 0.125 does not degrade, it diverges",
+        ref="AB2 real-axis stability interval (-1,0) with lambda_max = 8/h^2",
+    )
+    scaled = max_div * d / u_inf
+    yield Check(
+        id="divergence",
+        status=_band(scaled, 1e-9, 1e-6, False),
+        measured=float(scaled),
+        threshold="<=1e-9 d/u after projection",
+        note="the transform solver is direct, so anything large here is a bug not a tolerance",
+        ref="own discretisation",
+    )
+
+
+def _geometry(area_raster, area_nominal):
+    err = abs(area_raster - area_nominal) / area_nominal
+    yield Check(
+        id="geometry",
+        status=_band(err, 0.01, 0.05, False),
+        measured=float(err),
+        threshold="<=1% area error vs the nominal shape",
+        note="what the solver actually sees, not what was asked for",
+        ref="own discretisation",
+    )
+
+
+def _statistics(cycles, prominence, steady):
+    if steady:
+        yield Check(
+            id="statistics",
+            status="OK",
+            measured=None,
+            threshold="steady case, no shedding statistics needed",
+            note="",
+            ref="",
+        )
+        return
+    yield Check(
+        id="statistics",
+        status=_band(cycles, 10.0, 4.0, True),
+        measured=float(cycles),
+        threshold=">=10 shedding cycles inside the averaging window",
+        note="a short window aliases the mean as much as the frequency",
+        ref="PROVISIONAL",
+    )
+    yield Check(
+        id="shedding_peak",
+        status=_band(prominence, 20.0, 5.0, True),
+        measured=float(prominence),
+        threshold="lift spectrum peak >=20x the median",
+        note="without a clear peak the reported St is the argmax of noise",
+        ref="own discretisation",
+    )
+
+
+def _force_consistency(cd_pen, cd_cv):
+    if cd_cv is None or cd_pen is None or cd_pen == 0:
+        yield Check(
+            id="force_consistency",
+            status="UNVALIDATED",
+            measured=None,
+            threshold="two independent force routes within 5%",
+            note="control volume estimate unavailable for this run",
+            ref="own discretisation",
+        )
+        return
+    rel = abs(cd_pen - cd_cv) / abs(cd_pen)
+    yield Check(
+        id="force_consistency",
+        status=_band(rel, 0.05, 0.15, False),
+        measured=float(rel),
+        threshold="<=5% between penalisation and control-volume force",
+        note="the two routes share almost no numerics, so agreement is evidence",
+        ref="own discretisation",
+    )
+
+
+def _physics_regime(spec):
+    re = spec.flow.re
+    if spec.kind == "cavity":
+        status = "OK" if re <= 10000 else "UNVALIDATED"
+        yield Check(
+            id="physics_regime",
+            status=status,
+            measured=float(re),
+            threshold="Re<=10000 for the 2D cavity",
+            note="above this the published 2D steady solutions stop being the whole story",
+            ref=refdata.GHIA_CITE,
+        )
+        return
+
+    onset = refdata.CYLINDER_3D_ONSET_RE
+    if spec.body.kind == "circle":
+        status = "OK" if re < onset else "UNVALIDATED"
+        note = ("the real wake becomes three-dimensional above this Re, so a converged "
+                "2D answer here is answering a different question")
+    else:
+        status = "UNVALIDATED" if re > onset else "OK"
+        note = "3D transition Re for this shape is not in the reference set"
+    yield Check(
+        id="physics_regime",
+        status=status,
+        measured=float(re),
+        threshold=f"Re<{onset:.0f} for a 2D circular cylinder wake",
+        note=note,
+        ref="mode A transition of the circular cylinder wake",
+    )
+
+
+def _leakage(leak_max, u_inf):
+    rel = leak_max / u_inf
+    yield Check(
+        id="body_leakage",
+        status=_band(rel, 0.005, 0.02, False),
+        measured=float(rel),
+        threshold="<=0.5% of u_inf left inside the body",
+        note="the projection puts back what the penalisation removed; "
+             "numerics.penalty_iters is the knob, eta is not",
+        ref="bench/ib.py",
+    )
+
+
+def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
+           area_nominal=None, cycles=0.0, prominence=0.0, steady=False,
+           cd_pen=None, cd_cv=None, leak_max=None) -> Validity:
+    checks: list[Check] = []
+    checks += list(_numerics(max_cfl, max_div, diffusion_number,
+                             spec.flow.u_inf, spec.l_ref))
+    checks += list(_physics_regime(spec))
+    if spec.kind == "cavity":
+        return Validity.of(checks)
+
+    checks += list(_resolution(spec, spec.domain.h))
+    checks += list(_domain(spec))
+    if area_nominal:
+        checks += list(_geometry(area_raster, area_nominal))
+    if leak_max is not None:
+        checks += list(_leakage(leak_max, spec.flow.u_inf))
+    checks += list(_statistics(cycles, prominence, steady))
+    checks += list(_force_consistency(cd_pen, cd_cv))
+    return Validity.of(checks)

@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+import numpy as np
+
+from contract.contracts import CaseSpec
+from wakelab import geometry
+from wakelab.poisson import FastPoisson
+
+VERSION = "0.1.0"
+
+
+def _flux(adv, lo, hi, beta):
+    f = 0.5 * adv * (lo + hi)
+    if beta != 0.0:
+        f -= (0.5 * beta) * np.abs(adv) * (hi - lo)
+    return f
+
+
+class Solver:
+    def __init__(self, spec: CaseSpec):
+        self.spec = spec
+        d, f, t, n = spec.domain, spec.flow, spec.time, spec.numerics
+        self.nx, self.ny, self.h = d.nx, d.ny, d.h
+        self.nu = spec.nu
+        self.beta = n.blend if n.convection == "blend" else (1.0 if n.convection == "upwind" else 0.0)
+        self.cavity = spec.kind == "cavity"
+
+        self.u = np.zeros((self.nx + 1, self.ny))
+        self.v = np.zeros((self.nx, self.ny + 1))
+        if not self.cavity:
+            self.u[:] = f.u_inf
+        self.p = np.zeros((self.nx, self.ny))
+
+        self.dt = t.dt if t.dt else self._pick_dt()
+        self.t = 0.0
+        self.step_count = 0
+
+        xbc = ("neumann", "neumann") if self.cavity else ("neumann", "dirichlet")
+        self.poisson = FastPoisson(self.nx, self.ny, self.h, xbc, ("neumann", "neumann"))
+
+        if self.cavity:
+            self.chi_u = self.chi_v = self.chi_c = None
+            self.decay_u = self.decay_v = None
+            self.h_ref = spec.domain.lx
+        else:
+            h = self.h
+            xu = np.arange(self.nx + 1) * h
+            yu = (np.arange(self.ny) + 0.5) * h
+            xv = (np.arange(self.nx) + 0.5) * h
+            yv = np.arange(self.ny + 1) * h
+            self.chi_u = geometry.volume_fraction(spec.body, xu, yu, h)
+            self.chi_v = geometry.volume_fraction(spec.body, xv, yv, h)
+            self.chi_c = geometry.volume_fraction(spec.body, xv, yu, h)
+            self.decay_u = np.exp(-self.chi_u * self.dt / n.eta)
+            self.decay_v = np.exp(-self.chi_v * self.dt / n.eta)
+            self.h_ref = geometry.frontal_height(spec.body)
+            self.kick = self._kick_field(xv, yv)
+
+        self.max_cfl = 0.0
+        self.max_div = 0.0
+        self._prev = None
+
+    def _kick_field(self, xv, yv):
+        b = self.spec.body
+        X, Y = np.meshgrid(xv, yv, indexing="ij")
+        r2 = (X - (b.x + b.d)) ** 2 + (Y - b.y) ** 2
+        return self.spec.numerics.trigger_amp * self.spec.flow.u_inf * np.exp(
+            -r2 / (0.5 * b.d) ** 2
+        )
+
+    @property
+    def raster_area(self) -> float | None:
+        return None if self.chi_c is None else float(self.chi_c.sum() * self.h**2)
+
+    # AB2 needs nu*dt/h^2 below 1/8
+    DIFFUSION_LIMIT = 0.1
+
+    def _pick_dt(self) -> float:
+        u = self.spec.flow.u_inf
+        dt_conv = self.spec.time.cfl_target * self.h / (2.0 * u)
+        dt_diff = self.DIFFUSION_LIMIT * self.h**2 / self.nu
+        return min(dt_conv, dt_diff)
+
+    @property
+    def diffusion_number(self) -> float:
+        return self.nu * self.dt / self.h**2
+
+    def _u_y_ghosts(self, u):
+        g = np.empty((self.nx + 1, self.ny + 2))
+        g[:, 1:-1] = u
+        if self.cavity:
+            g[:, 0] = -u[:, 0]
+            g[:, -1] = 2.0 * self.spec.flow.u_inf - u[:, -1]  # moving lid
+        elif self.spec.flow.walls == "noslip":
+            g[:, 0] = -u[:, 0]
+            g[:, -1] = -u[:, -1]
+        else:
+            g[:, 0] = u[:, 0]
+            g[:, -1] = u[:, -1]
+        return g
+
+    def _v_x_ghosts(self, v):
+        g = np.empty((self.nx + 2, self.ny + 1))
+        g[1:-1, :] = v
+        if self.cavity:
+            g[0, :] = -v[0, :]
+            g[-1, :] = -v[-1, :]
+        else:
+            g[0, :] = -v[0, :]  # no cross-flow at the inlet
+            g[-1, :] = v[-1, :]
+        return g
+
+    def _rhs(self, u, v):
+        h, nu, beta = self.h, self.nu, self.beta
+        uy = self._u_y_ghosts(u)
+        vx = self._v_x_ghosts(v)
+
+        uc = 0.5 * (u[:-1, :] + u[1:, :])
+        fux = _flux(uc, u[:-1, :], u[1:, :], beta)
+        duudx = (fux[1:, :] - fux[:-1, :]) / h
+
+        v_cor = 0.5 * (vx[:-1, :] + vx[1:, :])
+        fuy = _flux(v_cor, uy[:, :-1], uy[:, 1:], beta)
+        duvdy = (fuy[:, 1:] - fuy[:, :-1]) / h
+
+        lap_u = (u[:-2, :] - 2.0 * u[1:-1, :] + u[2:, :]) / h**2 + (
+            uy[1:-1, :-2] - 2.0 * uy[1:-1, 1:-1] + uy[1:-1, 2:]
+        ) / h**2
+        ru = -duudx - duvdy[1:-1, :] + nu * lap_u
+
+        vc = 0.5 * (v[:, :-1] + v[:, 1:])
+        fvy = _flux(vc, v[:, :-1], v[:, 1:], beta)
+        dvvdy = (fvy[:, 1:] - fvy[:, :-1]) / h
+
+        u_cor = 0.5 * (uy[:, :-1] + uy[:, 1:])
+        fvx = _flux(u_cor, vx[:-1, :], vx[1:, :], beta)
+        duvdx = (fvx[1:, :] - fvx[:-1, :]) / h
+
+        lap_v = (vx[:-2, 1:-1] - 2.0 * vx[1:-1, 1:-1] + vx[2:, 1:-1]) / h**2 + (
+            v[:, :-2] - 2.0 * v[:, 1:-1] + v[:, 2:]
+        ) / h**2
+        rv = -duvdx[:, 1:-1] - dvvdy + nu * lap_v
+
+        return ru, rv
+
+    def _project(self, u, v):
+        h, dt = self.h, self.dt
+        div = (u[1:, :] - u[:-1, :]) / h + (v[:, 1:] - v[:, :-1]) / h
+        p = self.poisson.solve(div / dt)
+
+        u[1:-1, :] -= dt * (p[1:, :] - p[:-1, :]) / h
+        v[:, 1:-1] -= dt * (p[:, 1:] - p[:, :-1]) / h
+        if not self.cavity:
+            # outlet ghost is -p[-1], same as in the Poisson operator
+            u[-1, :] -= dt * (-2.0 * p[-1, :]) / h
+
+        residual = (u[1:, :] - u[:-1, :]) / h + (v[:, 1:] - v[:, :-1]) / h
+        return p, residual
+
+    def step(self):
+        dt, h, u, v = self.dt, self.h, self.u, self.v
+        ru, rv = self._rhs(u, v)
+        if self._prev is None:
+            au, av = ru, rv  # no history yet, so Euler
+        else:
+            pu, pv = self._prev
+            au = 1.5 * ru - 0.5 * pu
+            av = 1.5 * rv - 0.5 * pv
+        self._prev = (ru, rv)
+
+        u[1:-1, :] += dt * au
+        v[:, 1:-1] += dt * av
+
+        fx = fy = 0.0
+        if self.cavity:
+            self.p, residual = self._project(u, v)
+        else:
+            if self.t < self.spec.numerics.trigger_t:
+                v += dt * self.kick
+
+            # convective outflow, vortices bounce back otherwise
+            u[-1, :] -= dt * self.spec.flow.u_inf * (u[-1, :] - u[-2, :]) / h
+
+            for _ in range(self.spec.numerics.penalty_iters):
+                su, sv = u.sum(), v.sum()
+                u *= self.decay_u
+                v *= self.decay_v
+                fx -= (u.sum() - su) * h**2 / dt
+                fy -= (v.sum() - sv) * h**2 / dt
+                self.p, residual = self._project(u, v)
+        self.t += dt
+        self.step_count += 1
+
+        self.max_div = float(np.abs(residual).max())
+        peak = float(max(np.abs(u).max(), np.abs(v).max()))
+        if not np.isfinite(peak):
+            raise FloatingPointError(
+                f"solution blew up at t={self.t:.4g} (step {self.step_count}); "
+                f"cfl target {self.spec.time.cfl_target}, "
+                f"diffusion number {self.diffusion_number:.3f}"
+            )
+        self.max_cfl = peak * dt / h
+        return fx, fy
+
+    def coefficients(self, fx: float, fy: float) -> tuple[float, float]:
+        q = 0.5 * self.spec.flow.u_inf**2 * self.h_ref
+        return fx / q, fy / q
+
+    def centreline_profiles(self):
+        uc = 0.5 * (self.u[:-1, :] + self.u[1:, :])
+        vc = 0.5 * (self.v[:, :-1] + self.v[:, 1:])
+        i = self.nx // 2
+        j = self.ny // 2
+        y = (np.arange(self.ny) + 0.5) * self.h
+        x = (np.arange(self.nx) + 0.5) * self.h
+        u_vert = 0.5 * (uc[i - 1, :] + uc[i, :]) if self.nx % 2 == 0 else uc[i, :]
+        v_horz = 0.5 * (vc[:, j - 1] + vc[:, j]) if self.ny % 2 == 0 else vc[:, j]
+        return x, y, u_vert, v_horz

@@ -1,0 +1,198 @@
+# mirrored in contract.ts, change both and bump SCHEMA_VERSION
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field, asdict
+from typing import Any, Literal
+
+SCHEMA_VERSION = 1
+
+# order matters, the verdict is the max
+STATUS_ORDER = ("OK", "MARGINAL", "UNVALIDATED", "INVALID")
+
+BodyKind = Literal["circle", "square", "naca", "polygon"]
+Status = Literal["OK", "MARGINAL", "UNVALIDATED", "INVALID"]
+
+
+@dataclass
+class Domain:
+    lx: float  # in units of body scale d
+    ly: float
+    nx: int
+    ny: int
+
+    @property
+    def h(self) -> float:
+        return self.lx / self.nx
+
+    def __post_init__(self):
+        if abs(self.lx / self.nx - self.ly / self.ny) > 1e-9 * self.lx / self.nx:
+            raise ValueError("cells must be square: lx/nx != ly/ny")
+
+
+@dataclass
+class Body:
+    kind: BodyKind
+    x: float
+    y: float
+    d: float = 1.0  # diameter, side or chord
+    angle_deg: float = 0.0
+    naca: str | None = None
+    points: list[list[float]] | None = None  # closed polygon, unit scale, centered
+
+
+@dataclass
+class Flow:
+    re: float
+    u_inf: float = 1.0
+    inlet: Literal["uniform", "parabolic"] = "uniform"
+    walls: Literal["slip", "noslip"] = "slip"
+
+
+@dataclass
+class Time:
+    t_end: float
+    t_stats_start: float
+    dt: float | None = None  # None -> pick from cfl_target
+    cfl_target: float = 0.4
+
+
+@dataclass
+class Numerics:
+    convection: Literal["central", "upwind", "blend"] = "blend"
+    blend: float = 0.1
+    ib: Literal["brinkman", "none"] = "brinkman"
+    eta: float = 1e-4  # brinkman permeability
+    penalty_iters: int = 4
+    poisson_tol: float = 1e-9
+    poisson_max_iter: int = 2000
+    # a symmetric case never sheds without this push
+    trigger_t: float = 2.0
+    trigger_amp: float = 0.1
+
+
+@dataclass
+class CaseSpec:
+    name: str
+    domain: Domain
+    flow: Flow
+    time: Time
+    kind: Literal["external", "cavity"] = "external"
+    body: Body | None = None
+    numerics: Numerics = field(default_factory=Numerics)
+    version: int = SCHEMA_VERSION
+
+    def __post_init__(self):
+        if self.kind == "external" and self.body is None:
+            raise ValueError("external case needs a body")
+
+    @property
+    def l_ref(self) -> float:
+        return self.domain.lx if self.kind == "cavity" else self.body.d
+
+    @property
+    def nu(self) -> float:
+        return self.flow.u_inf * self.l_ref / self.flow.re
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @staticmethod
+    def from_dict(d: dict[str, Any]) -> CaseSpec:
+        if d.get("version", SCHEMA_VERSION) != SCHEMA_VERSION:
+            raise ValueError(f"spec version {d.get('version')} != {SCHEMA_VERSION}")
+        body = d.get("body")
+        return CaseSpec(
+            name=d["name"],
+            kind=d.get("kind", "external"),
+            domain=Domain(**d["domain"]),
+            body=Body(**body) if body else None,
+            flow=Flow(**d["flow"]),
+            time=Time(**d["time"]),
+            numerics=Numerics(**d.get("numerics", {})),
+        )
+
+    @staticmethod
+    def load(path) -> CaseSpec:
+        with open(path, encoding="utf-8") as f:
+            return CaseSpec.from_dict(json.load(f))
+
+    def hash(self) -> str:
+        blob = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
+@dataclass
+class Check:
+    id: str
+    status: Status
+    measured: float | None
+    threshold: str
+    note: str
+    ref: str = ""
+
+
+@dataclass
+class Validity:
+    verdict: Status
+    checks: list[Check]
+
+    @staticmethod
+    def of(checks: list[Check]) -> Validity:
+        worst = max((c.status for c in checks), key=STATUS_ORDER.index, default="OK")
+        return Validity(verdict=worst, checks=checks)
+
+
+@dataclass
+class Scalars:
+    cd_mean: float | None = None
+    cd_rms: float | None = None
+    cd_max: float | None = None
+    cl_mean: float | None = None
+    cl_rms: float | None = None
+    cl_max: float | None = None
+    st: float | None = None
+    recirc_len: float | None = None
+    sep_angle_deg: float | None = None
+
+
+@dataclass
+class Series:
+    t: list[float] = field(default_factory=list)
+    cd: list[float] = field(default_factory=list)
+    cl: list[float] = field(default_factory=list)
+    div_max: list[float] = field(default_factory=list)
+
+
+@dataclass
+class SolverInfo:
+    name: str
+    version: str
+    backend: str
+
+
+@dataclass
+class Result:
+    spec_hash: str
+    solver: SolverInfo
+    scalars: Scalars
+    series: Series
+    validity: Validity
+    perf: dict[str, float] = field(default_factory=dict)
+    version: int = SCHEMA_VERSION
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    def dump(self, path) -> None:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(self.to_dict(), f, indent=2)
+
+
+COMPARE_TOL = {
+    "cd_mean": 0.02,  # relative
+    "st": 0.03,
+    "cl_rms": 0.05,
+}
