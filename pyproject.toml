@@ -29,8 +29,8 @@ dependencies = ["numpy>=1.24", "scipy>=1.10"]
 flyingqual = "flyingqual.cli:main"
 
 [project.urls]
-Source = "https://github.com/bobshao/flyingqual"
-Issues = "https://github.com/bobshao/flyingqual/issues"
+Source = "https://github.com/ShaoTH-C/flyingqual"
+Issues = "https://github.com/ShaoTH-C/flyingqual/issues"
 
 [project.optional-dependencies]
 jsbsim = ["jsbsim>=1.2"]
