@@ -51,7 +51,7 @@ export interface Stats {
   clRms: number;
   clMax: number;
   st: number | null;
-  prominence: number;
+  peakFraction: number;
   cycles: number;
   steady: boolean;
   excursion: number;
@@ -83,7 +83,7 @@ export function stats(s: Series, tStart: number): Stats | null {
     clRms: w.cl_rms,
     clMax: w.cl_max,
     st: steady ? null : w.st,
-    prominence: steady ? 0 : w._prominence,
+    peakFraction: steady ? 0 : w._peak_fraction,
     cycles: steady ? 0 : w._cycles,
     steady,
     excursion: w.cd_rms > 0 ? peak / w.cd_rms : 0,

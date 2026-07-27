@@ -15,17 +15,24 @@ from converge import fit_extrapolation
 from wakelab import analysis, cases, refdata
 
 RE = 40.0
-LX, LY, BODY_X = 20.0, 12.0, 6.0
-T_END, T_STAT = 400.0, 60.0
+
+LX, LY, BODY_X = 24.0, 16.0, 8.0
+GRIDS = (16, 24)
+
+T_END, T_STAT = 600.0, 60.0
 SAMPLE_EVERY = 10
+
+STEADY_TOL = 1e-6
+
 OUT = Path(__file__).parent / "out"
+TAG = f"lx{LX:.0f}ly{LY:.0f}"
 
 
 def spec(cells_per_d: int) -> CaseSpec:
     h = 1.0 / cells_per_d
     nx, ny = round(LX / h), round(LY / h)
     return CaseSpec(
-        name=f"cyl40_n{cells_per_d}",
+        name=f"cyl40_{TAG}_n{cells_per_d}",
         kind="external",
         domain=Domain(lx=nx * h, ly=ny * h, nx=nx, ny=ny),
         body=Body(kind="circle", x=BODY_X, y=ny * h / 2, d=1.0),
@@ -50,7 +57,7 @@ def run_one(n: int):
     holder = {}
     t0 = time.time()
     # the progress hook is the only way to the final field
-    r = cases.run(sp, sample_every=SAMPLE_EVERY,
+    r = cases.run(sp, sample_every=SAMPLE_EVERY, steady_tol=STEADY_TOL,
                   progress=lambda s, _rate: holder.__setitem__("s", s))
     s = holder.get("s")
     sep = (analysis.separation_angle(s.u, s.v, s.h, sp.body.x, sp.body.y, sp.body.d)
@@ -62,11 +69,12 @@ def report(n, r, sep, wall):
     sc, ref = r.scalars, refdata.CYLINDER[40]
     cd_cv = r.perf["cd_cv"]
     rel = abs(sc.cd_mean - cd_cv) / abs(sc.cd_mean) if sc.cd_mean else float("nan")
-    steady = r.perf["steady_rate"] < cases.STEADY_TOL
+    steady = r.perf["steady_rate"] < STEADY_TOL
     bad = [c.id for c in r.validity.checks if c.status != "OK"]
 
     print(f"\n-- {n} cells/d --  {r.perf['steps']:.0f} steps, {wall:.0f}s, "
-          f"du/dt {r.perf['steady_rate']:.1e} {'steady' if steady else 'NOT STEADY'}")
+          f"du/dt {r.perf['steady_rate']:.1e} vs tol {STEADY_TOL:.0e} "
+          f"{'steady' if steady else 'NOT STEADY'}")
     if sc.cd_mean is None:
         print("   Cd    no samples in the averaging window")
     else:
@@ -106,17 +114,17 @@ def extrapolate(label, xs, ys):
 
 def collected():
     rows = []
-    for path in sorted(OUT.glob("cyl40_n*.json")):
+    for path in sorted(OUT.glob(f"cyl40_{TAG}_n*.json")):
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
-        n = int(path.stem.split("_n")[1])
+        n = int(path.stem.rsplit("_n", 1)[1])
         rows.append((1.0 / n, d["scalars"]["cd_mean"], d["scalars"]["recirc_len"]))
     return sorted(rows)
 
 
 def fit_all():
     rows = collected()
-    print(f"\n== grid extrapolation over {len(rows)} cases on disk ==")
+    print(f"\n== grid extrapolation over {len(rows)} cases on {TAG} ==")
     extrapolate("cd_mean", [x for x, _, _ in rows], [c for _, c, _ in rows])
     extrapolate("recirc_len", [x for x, _, _ in rows], [lw for _, _, lw in rows])
 
@@ -127,7 +135,7 @@ if __name__ == "__main__":
         fit_all()
         raise SystemExit(0)
 
-    ns = [int(a) for a in args] or [12, 16, 24]
+    ns = [int(a) for a in args] or list(GRIDS)
     ref = refdata.CYLINDER[40]
     print(f"Re={RE:.0f}, domain {LX:.0f}x{LY:.0f} d, body at x={BODY_X:.0f}")
     print(f"reference: Cd {ref['cd']}, Lw/D {ref['recirc_len']}, sep {ref['sep_deg']} deg "

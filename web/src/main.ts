@@ -115,7 +115,7 @@ function refresh() {
       areaRaster: rig.areaRaster,
       areaNominal: rig.areaNominal,
       cycles: summary?.cycles ?? 0,
-      prominence: summary?.prominence ?? 0,
+      peakFraction: summary?.peakFraction ?? 0,
       steady: summary?.steady ?? false,
       cdPen: summary?.cdMean ?? series.last?.cd ?? null,
       cdCv: null,
@@ -158,7 +158,7 @@ async function frame() {
       if (!Number.isFinite(cd) || !Number.isFinite(cl)) {
         halt(`solve diverged at t = ${s.t.toFixed(3)}; ${active.solver.sorSweeps < SOR_DIVERGES_BELOW
           ? `${active.solver.sorSweeps} pressure sweeps is below ${SOR_DIVERGES_BELOW}, which diverges on its own`
-          : 'lower Re or raise the resolution'}`);
+          : 'no cause is measured here — more pressure sweeps or a finer grid is the usual fix'}`);
         return;
       }
       series.push(s.t, cd, cl);

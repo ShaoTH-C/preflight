@@ -66,7 +66,7 @@ function signals() {
 
   const s3t = ramp(64, 0.1);
   const s3 = new Float64Array(64);
-  for (let i = 0; i < 64; i++) s3[i] = Math.sin(2 * Math.PI * 0.15 * s3t[i]);
+  for (let i = 0; i < 64; i++) s3[i] = Math.sin(2 * Math.PI * 0.5 * s3t[i]);
 
   const s4t = ramp(63, 0.1);
   const s4 = new Float64Array(63);
@@ -79,7 +79,15 @@ function signals() {
   const s6 = new Float64Array(128);
   for (let i = 0; i < 128; i++) s6[i] = 0.01 * i;
 
-  return { s1t, s1, s2t, s2, s3t, s3, s4t, s4, s5t, s5, s6t, s6 };
+  const s7t = ramp(512, 0.25);
+  const s7 = new Float64Array(512);
+  for (let i = 0; i < 512; i++) s7[i] = 2.0 * Math.exp(-s7t[i] / 20.0);
+
+  const s8t = ramp(512, 0.25);
+  const s8 = new Float64Array(512);
+  for (let i = 0; i < 512; i++) s8[i] = 1.3 + 0.004 * s8t[i] + 0.1 * Math.sin(2 * Math.PI * 0.17 * s8t[i]);
+
+  return { s1t, s1, s2t, s2, s3t, s3, s4t, s4, s5t, s5, s6t, s6, s7t, s7, s8t, s8 };
 }
 
 function history() {
@@ -119,15 +127,15 @@ export function selfTest() {
 
   const validity = {
     A: assess({
-      spec: SPECS.A, maxCfl: 0.4, maxDiv: 1e-4, diffusionNumber: 0.08,
-      cycles: 12.0, prominence: 45.0, cdPen: 1.35, cdCv: 1.36,
+      spec: SPECS.A, maxCfl: 0.4, maxDiv: 1e-2, diffusionNumber: 0.08,
+      cycles: 12.0, peakFraction: 0.95, cdPen: 1.35, cdCv: 1.36,
     }),
     B: assess({
-      spec: SPECS.B, maxCfl: 0.7, maxDiv: 1e-3, diffusionNumber: 0.11,
-      cycles: 3.0, prominence: 4.0, cdPen: 1.2, cdCv: 1.5,
+      spec: SPECS.B, maxCfl: 0.7, maxDiv: 5e-2, diffusionNumber: 0.11,
+      cycles: 3.0, peakFraction: 0.10, cdPen: 1.2, cdCv: 1.5,
     }),
     C: assess({
-      spec: SPECS.C, maxCfl: 0.5, maxDiv: 1e-3, diffusionNumber: 0.1,
+      spec: SPECS.C, maxCfl: 0.5, maxDiv: 5e-2, diffusionNumber: 0.1,
       steady: true, cdPen: 1.0, cdCv: null,
     }),
     D: assess({ spec: SPECS.D, maxCfl: 0.45, maxDiv: 1e-11, diffusionNumber: 0.09 }),
@@ -135,15 +143,15 @@ export function selfTest() {
     F: assess({
       spec: SPECS.F, maxCfl: 0.3, maxDiv: 4e-10, diffusionNumber: 0.125,
       areaRaster: 101, areaNominal: 100, leakMax: 0.005,
-      cycles: 10.0, prominence: 5.0, cdPen: 1.0, cdCv: 1.05,
+      cycles: 10.0, peakFraction: 0.40, cdPen: 1.0, cdCv: 1.05,
     }),
     G: assess({
       spec: SPECS.A, maxCfl: Infinity, maxDiv: NaN, diffusionNumber: 0.05,
-      cycles: NaN, prominence: 45.0, cdPen: 1.35, cdCv: 1.36,
+      cycles: NaN, peakFraction: 0.95, cdPen: 1.35, cdCv: 1.36,
     }),
     H: assess({
       spec: SPECS.A, maxCfl: 0.4, maxDiv: 1.5e-5, diffusionNumber: 0.08,
-      cycles: 12.0, prominence: 45.0, cdPen: 1.35, cdCv: 1.36,
+      cycles: 12.0, peakFraction: 0.95, cdPen: 1.35, cdCv: 1.36,
     }),
   };
 
@@ -164,6 +172,8 @@ export function selfTest() {
       s4: strouhal(sig.s4t, sig.s4),
       s5: strouhal(sig.s5t, sig.s5),
       s6: strouhal(sig.s6t, sig.s6),
+      s7: strouhal(sig.s7t, sig.s7),
+      s8: strouhal(sig.s8t, sig.s8),
       s1_scaled: strouhal(sig.s1t, sig.s1, 2.5, 0.75),
     },
     cycles: {

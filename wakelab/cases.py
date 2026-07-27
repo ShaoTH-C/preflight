@@ -13,7 +13,7 @@ STEADY_TOL = 1e-6
 
 
 def run(spec: CaseSpec, *, sample_every: int = 1, cv_pad: float = 2.5,
-        progress=None) -> Result:
+        steady_tol: float = STEADY_TOL, progress=None) -> Result:
     s = Solver(spec)
     cv = None
     if spec.kind == "external":
@@ -46,13 +46,16 @@ def run(spec: CaseSpec, *, sample_every: int = 1, cv_pad: float = 2.5,
             prev_u = s.u.copy()
             if progress:
                 progress(s, steady_rate)
-            if steady_rate < STEADY_TOL and s.t >= spec.time.t_stats_start:
+            scaled = steady_rate * spec.l_ref / spec.flow.u_inf**2
+            if scaled < steady_tol and s.t >= spec.time.t_stats_start:
                 break
 
     t_arr = np.asarray(ts)
     mask = t_arr >= spec.time.t_stats_start
     stats = analysis.summarise(t_arr, cds, cls, mask)
-    steady = steady_rate < STEADY_TOL
+    # max|du|/dt over u_inf^2/l_ref
+    steady_rate *= spec.l_ref / spec.flow.u_inf**2
+    steady = steady_rate < steady_tol
 
     cd_cv = None
     if cd_cvs:

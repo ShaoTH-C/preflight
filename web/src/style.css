@@ -293,6 +293,8 @@ button:disabled { opacity: 0.45; cursor: default; border-color: var(--line); }
   margin-bottom: 8px;
 }
 
+.checks-caveat { margin: 0 0 6px; font-size: 11px; line-height: 1.5; color: var(--faint); }
+
 .check {
   display: grid;
   grid-template-columns: auto 1fr auto;

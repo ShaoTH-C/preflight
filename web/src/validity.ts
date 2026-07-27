@@ -41,6 +41,7 @@ function resolution(spec: CaseSpec, h: number): Check[] {
 function domain(spec: CaseSpec): Check[] {
   const d = spec.body!.d;
   const dom = spec.domain;
+  const downstream = (dom.lx - spec.body!.x) / d;
   return [
     {
       id: 'blockage',
@@ -52,19 +53,25 @@ function domain(spec: CaseSpec): Check[] {
     },
     {
       id: 'domain_upstream',
-      status: band(spec.body!.x / d, 8.0, 4.0, true),
+      status: band(spec.body!.x / d, 8.0, 6.0, true),
       measured: spec.body!.x / d,
-      threshold: '>=8 d ahead of the body',
-      note: "the inlet must sit outside the body's upstream influence",
-      ref: 'PROVISIONAL',
+      threshold: '>=8 d ahead of the body (>=6 marginal)',
+      note: "the inlet must sit outside the body's upstream influence; moving it "
+        + 'from 4 d to 8 d moved Cd by 7.9% at Re=40, which is larger than any '
+        + 'other domain effect measured here',
+      ref: 'bench, Re=40 12 cells/d ly=16: Cd 1.788 at 4 d vs 1.646 at 8 d. Only '
+        + 'those two distances were tried, so 8 d is where it was measured, not '
+        + 'where it was shown to stop mattering',
     },
     {
       id: 'domain_downstream',
-      status: band((dom.lx - spec.body!.x) / d, 15.0, 8.0, true),
-      measured: (dom.lx - spec.body!.x) / d,
-      threshold: '>=15 d behind the body',
+      status: band(downstream, 10.0, 8.0, true),
+      measured: downstream,
+      threshold: '>=10 d behind the body (>=8 marginal)',
       note: 'a short tail lets the outflow condition reach back into the wake',
-      ref: 'PROVISIONAL',
+      ref: 'bench/converge.py length study, Re=100 16 cells/d: Cd 1.3830 / 1.3840 / '
+        + '1.3839 at 10 / 14 / 22 d, flat past 14 d and within 0.07% at 10 d. '
+        + 'Steady Re=40 is looser still, 0.03% at 8 d',
     },
   ];
 }
@@ -76,11 +83,14 @@ function numerics(
   return [
     {
       id: 'cfl',
-      status: band(maxCfl, 0.5, 0.9, false),
+      status: band(maxCfl, 0.5, 0.7, false),
       measured: maxCfl,
-      threshold: '<=0.5 (<=0.9 marginal)',
-      note: 'measured over the run, not the value requested',
-      ref: 'explicit convective stability limit',
+      threshold: '<=0.5 (<=0.7 marginal)',
+      note: 'measured over the run, not the value requested. The margin above 0.7 '
+        + 'is narrow: the solver blows up before it gets much past it',
+      ref: 'bench, Re=100 8 cells/d: stable at a measured 0.665 with Cd 0.27% off, '
+        + 'divergent two steps of cfl_target later. The marginal band used to end '
+        + 'at 0.9, which nothing could reach',
     },
     {
       id: 'diffusion_number',
@@ -93,12 +103,19 @@ function numerics(
     // replaces python's divergence check, SOR never gets to 1e-9
     {
       id: 'pressure_residual',
-      status: band(scaled, 1e-4, 1e-3, false),
+      status: band(scaled, 1e-2, 5e-2, false),
       measured: scaled,
-      threshold: '<=1e-4 d/u after projection (SOR runs to a budget, not to convergence)',
-      note: 'the shader solves the pressure equation iteratively; python inverts it '
-        + 'exactly. this is the gap.',
-      ref: 'own discretisation',
+      threshold: '<=1e-2 d/u after projection (<=5e-2 marginal); SOR runs to a '
+        + 'budget, not to convergence',
+      note: "this constrains the pressure field's own consistency, not accuracy: "
+        + 'no residual in the range tested (3.6e-15 to 1.1e-2) moved the '
+        + 'time-averaged Cd by more than 0.07%. The threshold sits at the top of '
+        + 'that range; nothing here establishes what happens above it',
+      ref: 'two comparisons, not a sweep: the python direct solve against the '
+        + 'browser at 24 sweeps on the same case run to a saturated street '
+        + '(3.6e-15 vs 2.6e-3, Cd 1.3550 vs 1.3560), and the browser at 24 '
+        + 'against 12 sweeps (2.35e-3 vs 1.13e-2, Cd 1.400 vs 1.399). '
+        + 'bench/pressure_residual.py draws the finer curve and has not been run',
     },
   ];
 }
@@ -115,7 +132,7 @@ function geometry(areaRaster: number, areaNominal: number): Check[] {
   }];
 }
 
-function statistics(cycles: number, prominence: number, steady: boolean): Check[] {
+function statistics(cycles: number, peakFraction: number, steady: boolean): Check[] {
   if (steady) {
     return [{
       id: 'statistics',
@@ -137,11 +154,14 @@ function statistics(cycles: number, prominence: number, steady: boolean): Check[
     },
     {
       id: 'shedding_peak',
-      status: band(prominence, 20.0, 5.0, true),
-      measured: prominence,
-      threshold: 'lift spectrum peak >=20x the median',
-      note: 'without a clear peak the reported St is the argmax of noise',
-      ref: 'own discretisation',
+      status: band(peakFraction, 0.80, 0.40, true),
+      measured: peakFraction,
+      threshold: 'peak and its two neighbours hold >=80% of the lift spectrum '
+        + '(>=40% marginal)',
+      note: 'says the reported St is not the argmax of noise, and nothing more: '
+        + "a clean but short oscillation scores high here and is statistics' "
+        + 'job to reject',
+      ref: 'bench/peakfrac.py',
     },
   ];
 }
@@ -208,10 +228,14 @@ function leakage(leakMax: number, uInf: number): Check[] {
     id: 'body_leakage',
     status: band(rel, 0.005, 0.02, false),
     measured: rel,
-    threshold: '<=0.5% of u_inf left inside the body',
+    threshold: '<=0.5% of u_inf left inside the body (<=2% marginal), which is '
+      + 'about 0.2% and 0.8% of Cd',
     note: 'the projection puts back what the penalisation removed; '
-      + 'numerics.penalty_iters is the knob, eta is not',
-    ref: 'bench/ib.py',
+      + 'numerics.penalty_iters is the knob, eta is not. Cd bias runs at '
+      + '0.4x the leak, so this is the one check that converts to an error '
+      + 'in the answer',
+    ref: 'bench/ib.py for the leak; the 0.4 factor from Cd bias against leak '
+      + 'over a 400x range of leak (ratio 0.34 to 0.43)',
   }];
 }
 
@@ -223,7 +247,7 @@ export interface AssessArgs {
   areaRaster?: number | null;
   areaNominal?: number | null;
   cycles?: number;
-  prominence?: number;
+  peakFraction?: number;
   steady?: boolean;
   cdPen?: number | null;
   cdCv?: number | null;
@@ -243,7 +267,7 @@ export function assess(a: AssessArgs): Validity {
   if (a.leakMax !== undefined && a.leakMax !== null) {
     checks.push(...leakage(a.leakMax, spec.flow.u_inf));
   }
-  checks.push(...statistics(a.cycles ?? 0.0, a.prominence ?? 0.0, a.steady ?? false));
+  checks.push(...statistics(a.cycles ?? 0.0, a.peakFraction ?? 0.0, a.steady ?? false));
   checks.push(...forceConsistency(a.cdPen ?? null, a.cdCv ?? null));
   return { verdict: worst(checks), checks };
 }

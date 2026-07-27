@@ -19,20 +19,33 @@ def strouhal(t: np.ndarray, cl: np.ndarray, u_inf: float = 1.0, d: float = 1.0):
     if n < 64:
         return None, 0.0
     dt = float(np.mean(np.diff(t)))
-    sig = _detrend(cl) * np.hanning(n)
+    sig = _detrend(cl)
+
+    # a straight line detrends to rounding noise
+    raw2 = float(((cl - cl.mean()) ** 2).sum())
+    if raw2 <= 0.0 or float((sig**2).sum()) <= 1e-24 * raw2:
+        return None, 0.0
+
+    sig = sig * np.hanning(n)
     spec = np.abs(np.fft.rfft(sig)) ** 2
     freq = np.fft.rfftfreq(n, dt)
     spec[0] = 0.0
 
     total = float(spec.sum())
-    hi = spec.size - 1
-    if total <= 0.0 or PEAK_MIN_BIN >= hi:
+    last = spec.size - 1
+    if total <= 0.0 or PEAK_MIN_BIN + 2 > last:
         return None, 0.0
-    k = PEAK_MIN_BIN + int(np.argmax(spec[PEAK_MIN_BIN:hi]))
+    # the top bin is two samples per cycle, skip it
+    k = PEAK_MIN_BIN + int(np.argmax(spec[PEAK_MIN_BIN:last - 1]))
 
     a, b, c = spec[k - 1], spec[k], spec[k + 1]
-    denom = a - 2 * b + c
-    shift = 0.5 * (a - c) / denom if denom != 0 else 0.0
+    # in log power a Hanning lobe is close to a parabola
+    shift = 0.0
+    if a > 0.0 and b > 0.0 and c > 0.0:
+        la, lb, lc = np.log(a), np.log(b), np.log(c)
+        denom = la - 2 * lb + lc
+        if denom != 0.0:
+            shift = 0.5 * (la - lc) / denom
     f = freq[k] + shift * (freq[1] - freq[0])
 
     return float(f * d / u_inf), float((a + b + c) / total)

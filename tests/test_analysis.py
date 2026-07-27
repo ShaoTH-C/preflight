@@ -1,7 +1,68 @@
 import numpy as np
 import pytest
 
-from wakelab import analysis
+from contract.contracts import Body, CaseSpec, Domain, Flow, Time
+from wakelab import analysis, validity
+
+T512 = np.arange(512) * 0.25
+SINE = np.sin(2 * np.pi * 0.17 * T512)
+
+
+def shedding_peak(peak_fraction):
+    spec = CaseSpec(
+        name="t", kind="external",
+        domain=Domain(lx=20.0, ly=12.0, nx=320, ny=192),
+        body=Body(kind="circle", x=6.0, y=6.0, d=1.0),
+        flow=Flow(re=100.0, u_inf=1.0),
+        time=Time(t_end=1.0, t_stats_start=0.0),
+    )
+    v = validity.assess(spec, max_cfl=0.4, max_div=1e-12, diffusion_number=0.08,
+                        cycles=12.0, peak_fraction=peak_fraction)
+    return next(c for c in v.checks if c.id == "shedding_peak").status
+
+
+@pytest.mark.parametrize("name,signal,ceiling", [
+    ("decaying transient", 2.0 * np.exp(-T512 / 20.0), 0.11),
+    ("linear drift", 1.3 + 0.004 * T512, 0.0),
+    ("white noise", np.random.default_rng(20260727).standard_normal(512), 0.06),
+])
+def test_a_history_with_no_shedding_cannot_score_as_a_peak(name, signal, ceiling):
+    _, frac = analysis.strouhal(T512, signal)
+    assert frac <= ceiling, name
+    assert shedding_peak(frac) == "INVALID", name
+
+
+def test_a_clean_oscillation_still_scores_as_a_peak():
+    st, frac = analysis.strouhal(T512, SINE)
+    assert st == pytest.approx(0.17, abs=2e-4)
+    assert frac > 0.99
+    assert shedding_peak(frac) == "OK"
+
+
+def test_a_drift_does_not_hide_a_real_peak():
+    _, frac = analysis.strouhal(T512, 1.3 + 0.004 * T512 + 0.1 * SINE)
+    assert frac > 0.99
+    assert shedding_peak(frac) == "OK"
+
+
+def test_peak_fraction_is_bounded():
+    for signal in (SINE, 2.0 * np.exp(-T512 / 20.0),
+                   np.random.default_rng(7).standard_normal(512),
+                   SINE + 0.9 * np.sin(2 * np.pi * 0.31 * T512 + 0.4)):
+        _, frac = analysis.strouhal(T512, signal)
+        assert 0.0 <= frac <= 1.0
+
+
+def test_a_signal_at_the_sampling_limit_is_not_a_clean_peak():
+    _, frac = analysis.strouhal(T512, np.cos(np.pi * np.arange(512)))
+    assert frac < 0.40
+    assert shedding_peak(frac) == "INVALID"
+
+
+def test_an_exact_straight_line_reports_no_frequency_at_all():
+    st, frac = analysis.strouhal(T512, 0.01 * np.arange(512, dtype=float))
+    assert st is None
+    assert frac == 0.0
 
 
 def tangential_field(nx, ny, h, x0, y0, ut):

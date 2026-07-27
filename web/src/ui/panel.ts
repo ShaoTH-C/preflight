@@ -1,5 +1,5 @@
 import type { Check, Status, Validity } from '@contract';
-import { STATUS_ORDER, worst } from '@contract';
+import { worst } from '@contract';
 import { LIMIT_CYCLE_EXCURSION } from './series';
 import type { Series, Stats } from './series';
 
@@ -135,10 +135,14 @@ export class Panel {
     this.checkCount = el('span');
     head.append(this.checkCount);
     this.checkList = el('div', 'checks');
-    host.append(head, this.checkList);
+    host.append(head, el('p', 'checks-caveat',
+      'A verdict is the worst status among these, not the largest error. Nothing here'
+      + ' ranks the checks by how much each one moves a number; that would take a'
+      + ' sensitivity study per error source.'), this.checkList);
 
     host.append(el('p', 'footnote',
-      'recirculation length and separation angle are not computed in the browser path.'));
+      'Separation angle is not computed in the browser path. Recirculation length is,'
+      + ' but it is only defined for a steady wake, so it is not reported here yet.'));
 
     new ResizeObserver(() => this.sizeTrace()).observe(this.trace);
     this.dark.addEventListener('change', () => this.sizeTrace());
@@ -216,14 +220,6 @@ export class Panel {
       && (windowed || !WINDOW_ONLY.includes(c.id)));
   }
 
-  private binding(gates: Check[]): Check | null {
-    let out: Check | null = null;
-    for (const c of gates) {
-      if (!out || STATUS_ORDER.indexOf(c.status) > STATUS_ORDER.indexOf(out.status)) out = c;
-    }
-    return out && out.status === 'OK' ? null : out;
-  }
-
   private setCard(
     key: MetricKey, checks: Check[], windowed: boolean,
     label: string, value: string, empty: boolean, sub: string,
@@ -244,16 +240,15 @@ export class Panel {
       card.gate.textContent = 'no check claimed this number';
       return;
     }
-    const bind = this.binding(gates);
+    const failed = gates.filter((c) => c.status !== 'OK');
     card.gate.replaceChildren();
-    if (!bind) {
+    if (failed.length === 0) {
       card.gate.append(document.createTextNode(`all ${gates.length} gating checks pass`));
       return;
     }
     card.gate.append(
-      document.createTextNode('limited by '),
-      el('b', undefined, bind.id),
-      document.createTextNode(` — ${fmt(bind.measured)} against ${bind.threshold}`),
+      document.createTextNode(`${failed.length} of ${gates.length} gating checks not OK: `),
+      el('b', undefined, failed.map((c) => c.id).join(', ')),
     );
   }
 

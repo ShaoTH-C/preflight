@@ -111,9 +111,17 @@ export function strouhal(
   const slope = sxy / sxx;
 
   const sig = new Float64Array(n);
+  let raw2 = 0;
+  let res2 = 0;
   for (let i = 0; i < n; i++) {
-    sig[i] = (cl[i] - mean - slope * (i - im))
-      * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1)));
+    raw2 += (cl[i] - mean) ** 2;
+    sig[i] = cl[i] - mean - slope * (i - im);
+    res2 += sig[i] ** 2;
+  }
+  if (raw2 <= 0 || res2 <= 1e-24 * raw2) return [null, 0.0];
+
+  for (let i = 0; i < n; i++) {
+    sig[i] *= 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1));
   }
 
   const spec = rfftPower(sig);
@@ -121,17 +129,23 @@ export function strouhal(
 
   let total = 0;
   for (let i = 0; i < spec.length; i++) total += spec[i];
-  const hi = spec.length - 1;
-  if (total <= 0.0 || PEAK_MIN_BIN >= hi) return [null, 0.0];
+  const last = spec.length - 1;
+  if (total <= 0.0 || PEAK_MIN_BIN + 2 > last) return [null, 0.0];
 
   let k = PEAK_MIN_BIN;
-  for (let i = PEAK_MIN_BIN + 1; i < hi; i++) if (spec[i] > spec[k]) k = i;
+  for (let i = PEAK_MIN_BIN + 1; i < last - 1; i++) if (spec[i] > spec[k]) k = i;
 
   const a = spec[k - 1];
   const b = spec[k];
   const c = spec[k + 1];
-  const denom = a - 2 * b + c;
-  const shift = denom !== 0 ? (0.5 * (a - c)) / denom : 0.0;
+  let shift = 0.0;
+  if (a > 0.0 && b > 0.0 && c > 0.0) {
+    const la = Math.log(a);
+    const lb = Math.log(b);
+    const lc = Math.log(c);
+    const denom = la - 2 * lb + lc;
+    if (denom !== 0.0) shift = (0.5 * (la - lc)) / denom;
+  }
   const df = 1 / (n * dt);
   const f = k * df + shift * df;
 

@@ -23,9 +23,11 @@ def signals():
         cases[f"sine + {pct}% noise"] = sine + pct / 100 * rng.standard_normal(N)
     cases["two comparable peaks"] = sine + 0.9 * np.sin(2 * np.pi * 0.31 * T + 0.4)
     cases["white noise"] = rng.standard_normal(N)
+    cases["at nyquist"] = np.cos(np.pi * np.arange(N, dtype=float))
     for tau in (5, 20, 60, 200):
         cases[f"decay tau={tau}"] = 2.0 * np.exp(-T / tau)
     cases["linear drift"] = 1.3 + 0.004 * T
+    cases["exact ramp"] = 0.01 * np.arange(N, dtype=float)
     cases["quadratic drift"] = 1.3 + 0.004 * T + 2e-5 * T**2
     cases["drift + 10% sine"] = 1.3 + 0.004 * T + 0.1 * sine
     cases["decay + sine"] = 2.0 * np.exp(-T / 40.0) + sine
@@ -67,6 +69,8 @@ if __name__ == "__main__":
               f"{frac:>14.4f}  {verdict(frac)}")
 
     print("\nthresholds: OK >=0.80, MARGINAL >=0.40")
-    print("worst signal that should pass   : REAL n12 transient")
-    print("best signal that should not     : two comparable peaks, where St is ambiguous")
-    print("every trend case lands below 0.12, every white-noise case below 0.06")
+    print("worst signal that should pass : REAL n12 transient at 0.9489, 0.15 clear")
+    print("best signal that should not   : two comparable peaks at 0.5508, where St")
+    print("                                is genuinely ambiguous and MARGINAL is right")
+    print("every curved trend lands below 0.12, white noise below 0.06, and an exact")
+    print("line reports no frequency at all rather than the argmax of its own rounding")
