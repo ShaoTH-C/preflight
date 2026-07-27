@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -7,6 +7,10 @@ const CHROME = process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application
 
 const url = process.argv[2];
 const expression = process.argv[3];
+const shotArg = process.argv.indexOf('--shot');
+const shot = shotArg > 0 ? process.argv[shotArg + 1] : null;
+const [shotPath, shotSize] = shot ? shot.split(':') : [null, null];
+const [shotW, shotH] = (shotSize ?? '1600x1000').split('x').map(Number);
 if (!url || !expression) {
   console.error('usage: node tools/headless.mjs <url> "<expression>"');
   process.exit(2);
@@ -110,6 +114,12 @@ function once(method) {
 await send('Runtime.enable');
 await send('Page.enable');
 
+if (shotPath) {
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: shotW, height: shotH, deviceScaleFactor: 1, mobile: false,
+  });
+}
+
 const loaded = once('Page.loadEventFired');
 await send('Page.navigate', { url });
 await loaded;
@@ -126,6 +136,17 @@ if (res.result?.exceptionDetails) {
   cleanup();
   process.exit(1);
 }
+if (shotPath) {
+  const png = await send('Page.captureScreenshot', { format: 'png' });
+  const data = png.result?.data;
+  if (!data) {
+    console.error('screenshot failed');
+    cleanup();
+    process.exit(1);
+  }
+  writeFileSync(shotPath, Buffer.from(data, 'base64'));
+}
+
 console.log(JSON.stringify(res.result?.result?.value ?? null));
 cleanup();
 process.exit(0);
