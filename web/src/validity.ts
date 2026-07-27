@@ -1,4 +1,4 @@
-import type { CaseSpec, Check, Validity } from '@contract';
+import type { Body, CaseSpec, Check, Validity } from '@contract';
 import { bodies, cellSize, lRef, worst } from '@contract';
 import { contour } from './geometry/shapes';
 import { CYLINDER_3D_ONSET_RE, GHIA_CITE } from './refdata';
@@ -16,19 +16,36 @@ function band(
   return value <= marginal ? 'MARGINAL' : 'INVALID';
 }
 
-function resolution(spec: CaseSpec, h: number): Check[] {
-  const body = spec.body!;
-  const d = body.d;
+function narrowest(body: Body): [number, number] {
   const poly = contour(body);
-  let span = d;
-  if (poly) {
-    const xs = poly.map((p) => p[0]);
-    const ys = poly.map((p) => p[1]);
-    const ext = (v: number[]) => Math.max(...v) - Math.min(...v);
-    span = Math.min(ext(xs), ext(ys)) * d;
+  if (poly === null) return [body.d, body.d];
+  let xlo = Infinity;
+  let xhi = -Infinity;
+  let ylo = Infinity;
+  let yhi = -Infinity;
+  for (const [px, py] of poly) {
+    xlo = Math.min(xlo, px);
+    xhi = Math.max(xhi, px);
+    ylo = Math.min(ylo, py);
+    yhi = Math.max(yhi, py);
+  }
+  return [Math.min(xhi - xlo, yhi - ylo) * body.d, body.d];
+}
+
+function resolution(spec: CaseSpec, h: number): Check[] {
+  const d = spec.body!.d;
+  const all = bodies(spec);
+  let [span, ownD] = narrowest(all[0]);
+  for (const b of all.slice(1)) {
+    const [s, o] = narrowest(b);
+    if (s < span) {
+      span = s;
+      ownD = o;
+    }
   }
   const nBody = span / h;
-  const thin = poly !== null && span < 0.5 * d;
+  const thin = span < 0.5 * ownD;
+  const which = all.length === 1 ? '' : ' (the narrowest body, not the first)';
   const delta = d / Math.sqrt(spec.flow.re);
   return [
     {
@@ -37,9 +54,9 @@ function resolution(spec: CaseSpec, h: number): Check[] {
       measured: nBody,
       threshold: '>=20 cells across the narrowest part of the body (>=10 marginal)',
       note: thin
-        ? `the thickness, not the chord: this section is ${(span / d).toFixed(3)} `
-          + 'of its nominal size across'
-        : 'a staircased body is a different body',
+        ? 'the thickness, not the chord: this section is '
+          + `${(span / ownD).toFixed(3)} of its nominal size across${which}`
+        : `a staircased body is a different body${which}`,
       ref: 'PROVISIONAL: replace with the value the grid study earns',
     },
     {
@@ -85,8 +102,8 @@ function domain(spec: CaseSpec): Check[] {
       threshold: '>=10 d behind the body (>=8 marginal)',
       note: 'a short tail lets the outflow condition reach back into the wake',
       ref: 'bench/converge.py length study, Re=100 16 cells/d: Cd 1.3830 / 1.3840 / '
-        + '1.3839 at 10 / 14 / 22 d, flat past 14 d and within 0.07% at 10 d. '
-        + 'Steady Re=40 is looser still, 0.03% at 8 d',
+        + '1.3839 / 1.3839 at 10 / 14 / 22 / 34 d, identical past 14 d and within '
+        + '0.07% at 10 d. Steady Re=40 is looser still, 0.03% at 8 d',
     },
   ];
 }
@@ -247,8 +264,7 @@ function leakage(leakMax: number | null, uInf: number): Check[] {
     threshold: '<=0.5% of u_inf left inside the body (<=2% marginal), bounding '
       + 'the Cd bias at 0.25% and 1%',
     note: leakMax === null
-      ? 'not sampled yet: the velocity inside the body is reduced on the GPU and '
-        + 'read back periodically, and no read has landed for this run'
+      ? 'nothing has been sampled inside the body yet'
       : 'the projection puts back what the penalisation removed. Cd bias is at '
         + 'most half the leak, so this is the one check that converts to an error in '
         + 'the answer, as a bound rather than an estimate. penalty_iters is the knob; '

@@ -138,6 +138,7 @@ td.name { white-space: nowrap; }
 td.result { font-weight: bold; }
 .err { color: #c00; }
 .dim { color: #777; }
+td .sub { display: block; color: #777; margin-top: 2px; }
 
 pre {
   font: 12.5px/1.5 var(--mono);

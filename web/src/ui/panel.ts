@@ -300,10 +300,15 @@ export class Panel {
         .filter((k) => !NOT_GATING[k].includes(c.id))
         .map((k) => GATE_LABEL[k])
         .join(' ');
+      const why = el('td');
+      why.append(c.threshold);
+      for (const line of [c.note, c.ref]) {
+        if (line) why.append(el('span', 'sub', line));
+      }
       return rowOf([
         c.id,
         num(c.measured),
-        c.threshold,
+        why,
         statusCell(c.status),
         gates,
       ], ['name', 'num', undefined, undefined, 'dim']);
