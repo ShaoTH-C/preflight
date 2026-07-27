@@ -29,7 +29,7 @@ def every_check():
     seen = {}
     for spec, extra in (
         (external, dict(area_raster=0.785, area_nominal=0.785, cycles=12.0,
-                        prominence=40.0, cd_pen=1.35, cd_cv=1.36, leak_max=0.002)),
+                        peak_fraction=0.95, cd_pen=1.35, cd_cv=1.36, leak_max=0.002)),
         (external, dict(steady=True)),
         (cavity, {}),
     ):

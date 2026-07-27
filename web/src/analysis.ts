@@ -39,6 +39,7 @@ function ifftInPlace(re: Float64Array, im: Float64Array): void {
   }
 }
 
+// Bluestein because zero padding would add bins to the total
 function rfftPower(x: Float64Array): Float64Array {
   const n = x.length;
   const n2 = 2 * n;
@@ -84,11 +85,7 @@ function rfftPower(x: Float64Array): Float64Array {
   return out;
 }
 
-function median(sorted: number[]): number {
-  const n = sorted.length;
-  const h = n >> 1;
-  return n % 2 ? sorted[h] : 0.5 * (sorted[h - 1] + sorted[h]);
-}
+export const PEAK_MIN_BIN = 3;
 
 export function strouhal(
   t: ArrayLike<number>, cl: ArrayLike<number>, uInf = 1.0, d = 1.0,
@@ -104,16 +101,31 @@ export function strouhal(
   for (let i = 0; i < n; i++) mean += cl[i];
   mean /= n;
 
+  const im = (n - 1) / 2;
+  let sxy = 0;
+  let sxx = 0;
+  for (let i = 0; i < n; i++) {
+    sxy += (i - im) * (cl[i] - mean);
+    sxx += (i - im) ** 2;
+  }
+  const slope = sxy / sxx;
+
   const sig = new Float64Array(n);
   for (let i = 0; i < n; i++) {
-    sig[i] = (cl[i] - mean) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1)));
+    sig[i] = (cl[i] - mean - slope * (i - im))
+      * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1)));
   }
 
   const spec = rfftPower(sig);
   spec[0] = 0.0;
-  let k = 0;
-  for (let i = 1; i < spec.length; i++) if (spec[i] > spec[k]) k = i;
-  if (k === 0 || k >= spec.length - 1) return [null, 0.0];
+
+  let total = 0;
+  for (let i = 0; i < spec.length; i++) total += spec[i];
+  const hi = spec.length - 1;
+  if (total <= 0.0 || PEAK_MIN_BIN >= hi) return [null, 0.0];
+
+  let k = PEAK_MIN_BIN;
+  for (let i = PEAK_MIN_BIN + 1; i < hi; i++) if (spec[i] > spec[k]) k = i;
 
   const a = spec[k - 1];
   const b = spec[k];
@@ -123,12 +135,7 @@ export function strouhal(
   const df = 1 / (n * dt);
   const f = k * df + shift * df;
 
-  const pos: number[] = [];
-  for (let i = 0; i < spec.length; i++) if (spec[i] > 0) pos.push(spec[i]);
-  pos.sort((p, q) => p - q);
-  const med = pos.length ? median(pos) : 0.0;
-  const prom = med > 0 ? b / med : 0.0;
-  return [(f * d) / uInf, prom];
+  return [(f * d) / uInf, (a + b + c) / total];
 }
 
 export function cyclesInWindow(
@@ -178,7 +185,7 @@ export interface Summary {
   cl_rms: number;
   cl_max: number;
   st: number | null;
-  _prominence: number;
+  _peak_fraction: number;
   _cycles: number;
 }
 
@@ -213,7 +220,7 @@ export function summarise(
   const clw = pick(cl, mask);
   const [cdMean, cdRms, cdMax] = stats(cdw);
   const [clMean, clRms, clMax] = stats(clw);
-  const [st, prom] = strouhal(tw, clw);
+  const [st, frac] = strouhal(tw, clw);
   return {
     cd_mean: cdMean,
     cd_rms: cdRms,
@@ -222,7 +229,7 @@ export function summarise(
     cl_rms: clRms,
     cl_max: clMax,
     st,
-    _prominence: prom,
+    _peak_fraction: frac,
     _cycles: cyclesInWindow(tw, st),
   };
 }

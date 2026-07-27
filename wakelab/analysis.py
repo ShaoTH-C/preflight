@@ -3,28 +3,39 @@ from __future__ import annotations
 import numpy as np
 
 
+# Any trend ends up in bins 1 and 2
+PEAK_MIN_BIN = 3
+
+
+def _detrend(x):
+    i = np.arange(x.size, dtype=float)
+    i -= i.mean()
+    xc = x - x.mean()
+    return xc - i * ((i @ xc) / (i @ i))
+
+
 def strouhal(t: np.ndarray, cl: np.ndarray, u_inf: float = 1.0, d: float = 1.0):
     n = cl.size
     if n < 64:
         return None, 0.0
     dt = float(np.mean(np.diff(t)))
-    sig = cl - cl.mean()
-    sig = sig * np.hanning(n)
+    sig = _detrend(cl) * np.hanning(n)
     spec = np.abs(np.fft.rfft(sig)) ** 2
     freq = np.fft.rfftfreq(n, dt)
     spec[0] = 0.0
-    k = int(np.argmax(spec))
-    if k == 0 or k >= spec.size - 1:
+
+    total = float(spec.sum())
+    hi = spec.size - 1
+    if total <= 0.0 or PEAK_MIN_BIN >= hi:
         return None, 0.0
+    k = PEAK_MIN_BIN + int(np.argmax(spec[PEAK_MIN_BIN:hi]))
 
     a, b, c = spec[k - 1], spec[k], spec[k + 1]
     denom = a - 2 * b + c
     shift = 0.5 * (a - c) / denom if denom != 0 else 0.0
     f = freq[k] + shift * (freq[1] - freq[0])
 
-    med = np.median(spec[spec > 0]) if np.any(spec > 0) else 0.0
-    prom = float(b / med) if med > 0 else 0.0
-    return float(f * d / u_inf), prom
+    return float(f * d / u_inf), float((a + b + c) / total)
 
 
 def cycles_in_window(t: np.ndarray, st: float | None, u_inf: float = 1.0, d: float = 1.0):
@@ -99,7 +110,7 @@ def summarise(t, cd, cl, mask):
     t, cd, cl = np.asarray(t)[mask], np.asarray(cd)[mask], np.asarray(cl)[mask]
     if t.size == 0:
         return {}
-    st, prom = strouhal(t, cl)
+    st, frac = strouhal(t, cl)
     return {
         "cd_mean": float(cd.mean()),
         "cd_rms": float(cd.std()),
@@ -108,6 +119,6 @@ def summarise(t, cd, cl, mask):
         "cl_rms": float(cl.std()),
         "cl_max": float(cl.max()),
         "st": st,
-        "_prominence": prom,
+        "_peak_fraction": frac,
         "_cycles": cycles_in_window(t, st),
     }

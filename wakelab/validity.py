@@ -109,7 +109,7 @@ def _geometry(area_raster, area_nominal):
     )
 
 
-def _statistics(cycles, prominence, steady):
+def _statistics(cycles, peak_fraction, steady):
     if steady:
         yield Check(
             id="statistics",
@@ -130,11 +130,14 @@ def _statistics(cycles, prominence, steady):
     )
     yield Check(
         id="shedding_peak",
-        status=_band(prominence, 20.0, 5.0, True),
-        measured=float(prominence),
-        threshold="lift spectrum peak >=20x the median",
-        note="without a clear peak the reported St is the argmax of noise",
-        ref="own discretisation",
+        status=_band(peak_fraction, 0.80, 0.40, True),
+        measured=float(peak_fraction),
+        threshold="peak and its two neighbours hold >=80% of the lift spectrum "
+                  "(>=40% marginal)",
+        note="says the reported St is not the argmax of noise, and nothing more: "
+             "a clean but short oscillation scores high here and is statistics' "
+             "job to reject",
+        ref="bench/peakfrac.py",
     )
 
 
@@ -206,7 +209,7 @@ def _leakage(leak_max, u_inf):
 
 
 def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
-           area_nominal=None, cycles=0.0, prominence=0.0, steady=False,
+           area_nominal=None, cycles=0.0, peak_fraction=0.0, steady=False,
            cd_pen=None, cd_cv=None, leak_max=None) -> Validity:
     checks: list[Check] = []
     checks += list(_numerics(max_cfl, max_div, diffusion_number,
@@ -221,6 +224,6 @@ def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
         checks += list(_geometry(area_raster, area_nominal))
     if leak_max is not None:
         checks += list(_leakage(leak_max, spec.flow.u_inf))
-    checks += list(_statistics(cycles, prominence, steady))
+    checks += list(_statistics(cycles, peak_fraction, steady))
     checks += list(_force_consistency(cd_pen, cd_cv))
     return Validity.of(checks)

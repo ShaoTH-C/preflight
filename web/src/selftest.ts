@@ -1,7 +1,7 @@
 import type { CaseSpec } from '@contract';
 import { DEFAULT_NUMERICS } from '@contract';
 import { assess } from './validity';
-import { cyclesInWindow, strouhal, summarise } from './analysis';
+import { cyclesInWindow, recirculationLength, strouhal, summarise } from './analysis';
 
 function external(
   name: string, re: number,
@@ -96,6 +96,23 @@ function history() {
   return { t, cd, cl, mask };
 }
 
+const WAKE_FIELDS = {
+  r1: { nx: 200, ny: 120, h: 0.1, bodyX: 6, bodyY: 6, d: 1, zero: 8.37, jref: 60 },
+  r2: { nx: 160, ny: 97, h: 0.125, bodyX: 6, bodyY: 9.125, d: 1, zero: 8.37, jref: 72 },
+  r3: { nx: 200, ny: 120, h: 0.1, bodyX: 6, bodyY: 6, d: 1, zero: -1.0, jref: 60 },
+  r4: { nx: 200, ny: 120, h: 0.1, bodyX: 6, bodyY: 6, d: 1, zero: 5.0, jref: 60 },
+};
+
+function wakeField(f: { nx: number; ny: number; h: number; zero: number; jref: number }) {
+  const u = new Float64Array((f.nx + 1) * f.ny);
+  for (let i = 0; i <= f.nx; i++) {
+    for (let j = 0; j < f.ny; j++) {
+      u[i * f.ny + j] = 0.3 * (i * f.h - f.zero) + 0.002 * (j - f.jref);
+    }
+  }
+  return u;
+}
+
 export function selfTest() {
   const sig = signals();
   const hist = history();
@@ -161,5 +178,10 @@ export function selfTest() {
       windowed: summarise(hist.t, hist.cd, hist.cl, hist.mask),
       empty: summarise(hist.t, hist.cd, hist.cl, hist.mask.map(() => false)),
     },
+    recirc: Object.fromEntries(
+      Object.entries(WAKE_FIELDS).map(([k, f]) => [
+        k, recirculationLength(wakeField(f), f.ny, f.h, f.bodyX, f.bodyY, f.d),
+      ]),
+    ),
   };
 }
