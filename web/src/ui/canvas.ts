@@ -1,5 +1,6 @@
 import type { CaseSpec } from '@contract';
 import { cellSize } from '@contract';
+import { contour } from '../geometry/shapes';
 import type { Camera, Chi, SolverHandles, Stats } from '../solver/render';
 import { FieldRenderer } from '../solver/render';
 import type { FieldName } from './controls';
@@ -11,6 +12,11 @@ const NICE_LENGTHS = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100];
 const UNIT: Record<FieldName, string> = {
   vorticity: 'u∞/d', speed: 'u∞', pressure: 'u∞²',
 };
+
+const VIEW_CHORDS = 8;
+const MIN_THIN_PX = 20;
+const BODY_FROM_LEFT = 0.22;
+const UNREADABLE_PX = 3;
 
 export class FieldView {
   private renderer: FieldRenderer | null = null;
@@ -46,19 +52,50 @@ export class FieldView {
     this.draw(this.field);
   }
 
+  private bodySpan(): { thin: number; long: number } {
+    const b = this.spec!.body!;
+    const poly = contour(b);
+    if (!poly) return { thin: b.d, long: b.d };
+    let xlo = Infinity;
+    let xhi = -Infinity;
+    let ylo = Infinity;
+    let yhi = -Infinity;
+    for (const [px, py] of poly) {
+      xlo = Math.min(xlo, px);
+      xhi = Math.max(xhi, px);
+      ylo = Math.min(ylo, py);
+      yhi = Math.max(yhi, py);
+    }
+    const a = (xhi - xlo) * b.d;
+    const c = (yhi - ylo) * b.d;
+    return { thin: Math.min(a, c), long: Math.max(a, c) };
+  }
+
+  private wholeScale() {
+    const dom = this.spec!.domain;
+    return Math.min(this.canvas.width / dom.lx, this.canvas.height / dom.ly);
+  }
+
   private computeFit() {
     const dom = this.spec!.domain;
-    this.fitScale = Math.min(this.canvas.width / dom.lx, this.canvas.height / dom.ly);
+    const { thin } = this.bodySpan();
+    const d = this.spec!.body!.d;
+    const floor = MIN_THIN_PX * this.dpr();
+    const width = Math.min(dom.lx, VIEW_CHORDS * d);
+    let scale = this.canvas.width / width;
+    if (thin * scale < floor) scale = floor / thin;
+    this.fitScale = scale;
   }
 
   reset() {
     if (!this.spec) return;
-    const dom = this.spec.domain;
+    const body = this.spec.body!;
     this.computeFit();
+    const s = this.fitScale;
     this.cam = {
-      scale: this.fitScale,
-      x: -(this.canvas.width / this.fitScale - dom.lx) / 2,
-      y: -(this.canvas.height / this.fitScale - dom.ly) / 2,
+      scale: s,
+      x: body.x - (this.canvas.width / s) * BODY_FROM_LEFT,
+      y: body.y - this.canvas.height / s / 2,
     };
   }
 
@@ -80,8 +117,9 @@ export class FieldView {
       e.preventDefault();
       const { px, py, wx, wy } = this.at(e.clientX, e.clientY);
       const factor = Math.exp(-e.deltaY * 0.0015);
+      const lower = Math.min(this.fitScale * 0.25, this.wholeScale());
       const next = Math.min(this.fitScale * 400,
-        Math.max(this.fitScale * 0.25, this.cam.scale * factor));
+        Math.max(lower, this.cam.scale * factor));
       // keep the point under the cursor in place
       this.cam = {
         scale: next,
@@ -171,11 +209,19 @@ export class FieldView {
       ? `${cellsPerPx.toFixed(1)} cells per pixel`
       : `${(1 / cellsPerPx).toFixed(1)} pixels per cell`;
 
+    const { thin, long } = this.bodySpan();
+    const toPx = (v: number) => (v * this.cam.scale) / this.dpr();
+    const thinPx = toPx(thin);
+    const size = `body ${Math.round(toPx(long))} x ${Math.round(thinPx)} px`;
+
     this.legend.textContent = [
       `${field}: ${scale}`,
       `zoom ${(this.cam.scale / this.fitScale).toFixed(2)}x`,
       density,
       barLabel ? `rule = ${barLabel}` : '',
+      thinPx < UNREADABLE_PX
+        ? `${size}, too few across to show a shape at this zoom`
+        : size,
     ].filter(Boolean).join(', ');
   }
 }
