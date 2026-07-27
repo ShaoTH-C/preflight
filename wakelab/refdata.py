@@ -65,14 +65,26 @@ GHIA_Y, GHIA_U = _parse(_GHIA_U)
 GHIA_X, GHIA_V = _parse(_GHIA_V)
 
 
-CYLINDER_CITE = (
-    "collected laminar values for an unconfined circular cylinder; spread across "
-    "sources is real, not a tolerance we chose"
+CYLINDER_CITE_40 = (
+    "Gautier R., Biau D., Lamballais E. (2013), A reference solution of the flow "
+    "over a circular cylinder at Re=40, Computers & Fluids 75:103-111, Table 1 "
+    "(17 published solutions collected; preprint arXiv:1310.6641)"
 )
 
+CYLINDER_CITE_100 = (
+    "collected laminar values for an unconfined circular cylinder at Re=100; "
+    "no single-source reference table has been located for this one, so the range "
+    "spans several papers and is weaker evidence than the Re=40 entry"
+)
+
+# sep_deg is from the rear stagnation point, 180 minus what most papers print
+
 CYLINDER = {
-    40: {"cd": (1.48, 1.62), "st": None, "recirc_len": (2.13, 2.35), "sep_deg": (52.8, 53.8)},
+    40: {"cd": (1.48, 1.62), "st": None, "recirc_len": (2.13, 2.35), "sep_deg": (52.7, 55.6)},
     100: {"cd": (1.32, 1.39), "st": (0.160, 0.172), "recirc_len": None, "sep_deg": None},
 }
+
+# Fornberg's angle as quoted by Gautier et al., the original is behind a paywall
+CYLINDER_UNVERIFIED = {(40, "sep_deg", "upper end from a secondary source")}
 
 CYLINDER_3D_ONSET_RE = 190.0

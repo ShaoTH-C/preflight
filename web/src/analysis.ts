@@ -138,6 +138,38 @@ export function cyclesInWindow(
   return ((t[t.length - 1] - t[0]) * st * uInf) / d;
 }
 
+// python rounds half to even
+function roundHalfEven(x: number): number {
+  const r = Math.round(x);
+  return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+}
+
+export function recirculationLength(
+  u: ArrayLike<number>, ny: number, h: number,
+  bodyX: number, bodyY: number, d: number,
+): number | null {
+  const rows = u.length / ny;
+  const j = roundHalfEven(bodyY / h - 0.5);
+  const rear = bodyX + d / 2;
+
+  let prevX = 0;
+  let prevU = 0;
+  let have = false;
+  for (let i = 0; i < rows - 1; i++) {
+    const x = (i + 0.5) * h;
+    if (x <= rear) continue;
+    const uc = 0.5 * (u[i * ny + j] + u[(i + 1) * ny + j]);
+    if (have && prevU < 0 && uc >= 0) {
+      const frac = -prevU / (uc - prevU);
+      return (prevX + frac * (x - prevX) - rear) / d;
+    }
+    prevX = x;
+    prevU = uc;
+    have = true;
+  }
+  return null;
+}
+
 export interface Summary {
   cd_mean: number;
   cd_rms: number;

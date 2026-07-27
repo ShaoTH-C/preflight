@@ -52,6 +52,49 @@ def recirculation_length(u, h, body_x, body_y, d):
     return float((x_re - rear) / d)
 
 
+SEP_RADII = (1.0, 1.5, 2.0, 2.5)  # in cells off the surface
+SEP_SPREAD_LIMIT = 1.0  # degrees
+
+
+def _sample(field, x, y, x0, y0, h):
+    fi = np.clip((x - x0) / h, 0.0, field.shape[0] - 1.0)
+    fj = np.clip((y - y0) / h, 0.0, field.shape[1] - 1.0)
+    i = np.clip(np.floor(fi).astype(int), 0, field.shape[0] - 2)
+    j = np.clip(np.floor(fj).astype(int), 0, field.shape[1] - 2)
+    a, b = fi - i, fj - j
+    return ((1 - a) * (1 - b) * field[i, j] + a * (1 - b) * field[i + 1, j]
+            + (1 - a) * b * field[i, j + 1] + a * b * field[i + 1, j + 1])
+
+
+def _separation_at(u, v, h, body_x, body_y, d, k, n=721):
+    r = 0.5 * d + k * h
+    th = np.linspace(0.0, np.pi, n)  # 0 at the rear stagnation point
+    x, y = body_x + r * np.cos(th), body_y + r * np.sin(th)
+    us = _sample(u, x, y, 0.0, 0.5 * h, h)
+    vs = _sample(v, x, y, 0.5 * h, 0.0, h)
+    ut = -us * np.sin(th) + vs * np.cos(th)
+
+    cross = np.where((ut[:-1] > 0) & (ut[1:] <= 0))[0]
+    if cross.size == 0:
+        return None
+    i = cross[0]
+    frac = ut[i] / (ut[i] - ut[i + 1])
+    return float(np.degrees(th[i] + frac * (th[i + 1] - th[i])))
+
+
+def separation_angle(u, v, h, body_x, body_y, d, radii=SEP_RADII):
+    per_k = {float(k): _separation_at(u, v, h, body_x, body_y, d, k) for k in radii}
+    got = [a for a in per_k.values() if a is not None]
+    spread = float(max(got) - min(got)) if len(got) > 1 else None
+    resolved = len(got) == len(per_k) and spread is not None and spread <= SEP_SPREAD_LIMIT
+    return {
+        "per_k": per_k,
+        "spread_deg": spread,
+        "angle_deg": float(np.mean(got)) if resolved else None,
+        "resolved": resolved,
+    }
+
+
 def summarise(t, cd, cl, mask):
     t, cd, cl = np.asarray(t)[mask], np.asarray(cd)[mask], np.asarray(cl)[mask]
     if t.size == 0:
