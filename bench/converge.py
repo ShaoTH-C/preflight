@@ -109,8 +109,7 @@ def sweep(label, xlabel, jobs, fit_x=None):
     return saved
 
 
-def study_grid():
-    ns = [12, 16, 24, 32]
+def study_grid(ns=(12, 16, 24, 32)):
     return sweep("grid, domain fixed at 20x12 d", "cells/d",
                  [(n, f"grid_n{n}", spec(n, 20.0, 12.0, 6.0, f"grid_n{n}")) for n in ns],
                  lambda n: 1.0 / n)
@@ -170,7 +169,8 @@ if __name__ == "__main__":
 
     out = {}
     if which in ("grid", "all"):
-        out |= study_grid()
+        ns = [int(n) for n in sys.argv[2].split(",")] if len(sys.argv) > 2 else (12, 16, 24, 32)
+        out |= study_grid(ns)
     if which in ("blockage", "all"):
         out |= study_blockage()
     if which in ("length", "all"):
