@@ -159,9 +159,13 @@ def sdf(body: Body, X, Y):
     return phi * body.d
 
 
-def volume_fraction(body: Body, x: np.ndarray, y: np.ndarray, h: float) -> np.ndarray:
+def volume_fraction(body, x: np.ndarray, y: np.ndarray, h: float) -> np.ndarray:
     X, Y = np.meshgrid(x, y, indexing="ij")
-    return np.clip(0.5 - sdf(body, X, Y) / h, 0.0, 1.0)
+    bodies = body if isinstance(body, (list, tuple)) else [body]
+    phi = sdf(bodies[0], X, Y)
+    for b in bodies[1:]:
+        phi = np.minimum(phi, sdf(b, X, Y))
+    return np.clip(0.5 - phi / h, 0.0, 1.0)
 
 
 def nominal_area(body: Body) -> float:

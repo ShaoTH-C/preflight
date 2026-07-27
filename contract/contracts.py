@@ -86,12 +86,17 @@ class CaseSpec:
     time: Time
     kind: Literal["external", "cavity"] = "external"
     body: Body | None = None
+    extra: list[Body] | None = None
     numerics: Numerics = field(default_factory=Numerics)
     version: int = SCHEMA_VERSION
 
     def __post_init__(self):
         if self.kind == "external" and self.body is None:
             raise ValueError("external case needs a body")
+
+    @property
+    def bodies(self) -> list[Body]:
+        return ([self.body] if self.body else []) + list(self.extra or [])
 
     @property
     def l_ref(self) -> float:
@@ -109,11 +114,13 @@ class CaseSpec:
         if d.get("version", SCHEMA_VERSION) != SCHEMA_VERSION:
             raise ValueError(f"spec version {d.get('version')} != {SCHEMA_VERSION}")
         body = d.get("body")
+        extra = d.get("extra")
         return CaseSpec(
             name=d["name"],
             kind=d.get("kind", "external"),
             domain=Domain(**d["domain"]),
             body=Body(**body) if body else None,
+            extra=[Body(**b) for b in extra] if extra else None,
             flow=Flow(**d["flow"]),
             time=Time(**d["time"]),
             numerics=Numerics(**d.get("numerics", {})),

@@ -1,3 +1,8 @@
+:root {
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", "Segoe UI Mono", Menlo,
+          Consolas, monospace;
+}
+
 body {
   margin: 0;
   padding: 16px 8px 40px;
@@ -49,8 +54,18 @@ a { color: #06c; text-decoration: underline; }
 
 .side select,
 .side input[type=text] { width: 100%; font: inherit; }
-.side input[type=text] { font-family: Consolas, "Lucida Console", monospace; }
+.side input[type=text] { font-family: var(--mono); }
 .side input[type=text].bad { color: #c00; }
+
+.airfoil { margin-bottom: 7px; }
+.airfoil label { display: block; color: #777; }
+.airfoil textarea {
+  width: 100%;
+  font: 12px/1.4 var(--mono);
+  resize: vertical;
+}
+.airfoil textarea.bad { color: #c00; }
+.airfoil.over textarea { border: 1px dashed #06c; }
 
 .buttons { margin-bottom: 12px; }
 .buttons button { font: inherit; margin-right: 4px; }
@@ -65,7 +80,7 @@ a { color: #06c; text-decoration: underline; }
 .hint.bad { color: #c00; }
 
 .derived {
-  font: 12px/1.4 Consolas, "Lucida Console", monospace;
+  font: 12.5px/1.5 var(--mono);
   white-space: pre;
   color: #777;
   margin-top: 12px;
@@ -124,7 +139,7 @@ td.result { font-weight: bold; }
 .dim { color: #777; }
 
 pre {
-  font: 12px/1.4 Consolas, "Lucida Console", monospace;
+  font: 12.5px/1.5 var(--mono);
   background: #f0f0f0;
   border: 1px solid #ccc;
   padding: 6px 8px;

@@ -183,6 +183,22 @@ def _force_consistency(cd_pen, cd_cv):
     )
 
 
+def _multi_body(spec):
+    n = len(spec.bodies)
+    if n <= 1:
+        return
+    yield Check(
+        id="multi_body",
+        status="UNVALIDATED",
+        measured=float(n),
+        threshold="one body, or per-body forces which are not implemented",
+        note="the flow is solved over the union and the picture is right; the "
+             "coefficients are the summed force over the primary body's reference "
+             "length, which is not a quantity to compare against anything",
+        ref="own limitation",
+    )
+
+
 def _section_regime(spec):
     body = spec.body
     if body.kind not in ("naca", "polygon"):
@@ -272,6 +288,7 @@ def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
     if spec.kind == "cavity":
         return Validity.of(checks)
 
+    checks += list(_multi_body(spec))
     checks += list(_section_regime(spec))
     checks += list(_resolution(spec, spec.domain.h))
     checks += list(_domain(spec))

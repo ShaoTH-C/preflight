@@ -1,5 +1,7 @@
 import type { BodyKind, CaseSpec } from '@contract';
 import { DEFAULT_NUMERICS, SCHEMA_VERSION } from '@contract';
+import { parseDesignation } from '../geometry/shapes';
+import { createAirfoilInput } from './airfoil-input';
 
 export type FieldName = 'vorticity' | 'speed' | 'pressure';
 export type Shape = BodyKind;
@@ -13,6 +15,8 @@ export interface Settings {
   re: number;
   shape: Shape;
   naca: string;
+  points: number[][] | null;
+  sectionName: string;
   angleDeg: number;
   cellsPerD: number;
   lx: number;
@@ -26,6 +30,8 @@ const DEFAULTS: Settings = {
   re: 100,
   shape: 'circle',
   naca: '0012',
+  points: null,
+  sectionName: '',
   angleDeg: 0,
   cellsPerD: 12,
   lx: 30,
@@ -43,7 +49,7 @@ export function buildSpec(s: Settings): CaseSpec {
   const nx = Math.round(s.lx * s.cellsPerD);
   const ny = Math.round(s.ly * s.cellsPerD);
   return {
-    name: `${s.shape}-re${s.re}`,
+    name: `${s.shape === 'polygon' ? s.sectionName || 'section' : s.shape}-re${s.re}`,
     kind: 'external',
     domain: { lx: s.lx, ly: s.ly, nx, ny },
     flow: { re: s.re, u_inf: 1, inlet: 'uniform', walls: 'slip' },
@@ -55,7 +61,9 @@ export function buildSpec(s: Settings): CaseSpec {
       d: 1,
       angle_deg: s.shape === 'circle' ? 0 : s.angleDeg,
       naca: s.shape === 'naca' ? s.naca : null,
-      points: null,
+      points: s.shape === 'polygon' ? s.points : null,
+      // polygon would default to its projected height
+      ref: s.shape === 'polygon' ? 'chord' : null,
     },
     numerics: DEFAULT_NUMERICS,
     version: SCHEMA_VERSION,
@@ -86,10 +94,13 @@ function fromQuery(): Settings {
   const shape = q.get('shape');
   const field = q.get('field');
   const naca = q.get('naca');
+  const code = naca && parseDesignation(naca) ? naca : DEFAULTS.naca;
   return {
     re: reValue(reSlider(num('re', DEFAULTS.re, RE_MIN, RE_MAX))),
     shape: shape === 'square' || shape === 'naca' ? shape : DEFAULTS.shape,
-    naca: naca && /^\d{4}$/.test(naca) ? naca : DEFAULTS.naca,
+    naca: code,
+    points: null,
+    sectionName: shape === 'naca' ? `NACA ${code}` : '',
     angleDeg: num('angle', DEFAULTS.angleDeg, -45, 45),
     cellsPerD: Math.round(num('cells', DEFAULTS.cellsPerD, 4, 32) / 2) * 2,
     lx: Math.round(num('lx', DEFAULTS.lx, 8, 60) / 2) * 2,
@@ -152,7 +163,7 @@ export class Controls {
 
   private toggleBtn: HTMLButtonElement;
   private angleRow: Row;
-  private nacaRow: Row;
+  private shapeSelect!: HTMLSelectElement;
   private sweepRow: Row;
   private derived: HTMLDivElement;
   private readouts = new Map<keyof Settings, HTMLSpanElement>();
@@ -183,32 +194,37 @@ export class Controls {
     const body = group(host, 'Body');
     const shape = el('select');
     for (const [value, label] of [
-      ['circle', 'circular cylinder'], ['square', 'square cylinder'], ['naca', 'NACA 4-digit'],
+      ['circle', 'circular cylinder'], ['square', 'square cylinder'],
+      ['section', 'section (from the box below)'],
     ] as const) {
       const opt = el('option', undefined, label);
       opt.value = value;
       shape.append(opt);
     }
-    shape.value = s.shape;
+    this.shapeSelect = shape;
     row(body, 'shape', shape);
     shape.onchange = () => {
-      s.shape = shape.value as Shape;
+      if (shape.value === 'section') {
+        if (!isSection(s.shape)) s.shape = s.points ? 'polygon' : 'naca';
+      } else {
+        s.shape = shape.value as Shape;
+      }
       this.commit('rebuild');
     };
 
-    const naca = el('input');
-    naca.type = 'text';
-    naca.value = s.naca;
-    naca.maxLength = 4;
-    naca.spellcheck = false;
-    this.nacaRow = row(body, 'NACA code', naca);
-    naca.oninput = () => {
-      const ok = /^\d{4}$/.test(naca.value);
-      naca.classList.toggle('bad', !ok);
-      if (!ok) return;
-      s.naca = naca.value;
+    body.append(createAirfoilInput((pick) => {
+      if (pick.kind === 'naca') {
+        s.shape = 'naca';
+        s.naca = pick.code;
+        s.points = null;
+        s.sectionName = `NACA ${pick.code}`;
+      } else {
+        s.shape = 'polygon';
+        s.points = pick.points;
+        s.sectionName = pick.name;
+      }
       this.commit('rebuild');
-    };
+    }));
 
     const angle = slider(-45, 45, 1, s.angleDeg);
     this.angleRow = row(body, 'angle of attack', angle);
@@ -322,8 +338,7 @@ export class Controls {
       : 'the picture barely changes as this drops; the residual behind it does';
     this.angleRow.root.classList.toggle('off', s.shape === 'circle');
     this.angleRow.root.querySelector('input')!.disabled = s.shape === 'circle';
-    this.nacaRow.root.classList.toggle('off', s.shape !== 'naca');
-    this.nacaRow.root.querySelector('input')!.disabled = s.shape !== 'naca';
+    this.shapeSelect.value = isSection(s.shape) ? 'section' : s.shape;
   }
 
   private writeQuery() {

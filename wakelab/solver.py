@@ -51,9 +51,10 @@ class Solver:
             xv = (np.arange(self.nx) + 0.5) * h
             yv = np.arange(self.ny + 1) * h
             zero = n.ib == "none"
-            self.chi_u = geometry.volume_fraction(spec.body, xu, yu, h) * (not zero)
-            self.chi_v = geometry.volume_fraction(spec.body, xv, yv, h) * (not zero)
-            self.chi_c = geometry.volume_fraction(spec.body, xv, yu, h) * (not zero)
+            bodies = spec.bodies
+            self.chi_u = geometry.volume_fraction(bodies, xu, yu, h) * (not zero)
+            self.chi_v = geometry.volume_fraction(bodies, xv, yv, h) * (not zero)
+            self.chi_c = geometry.volume_fraction(bodies, xv, yu, h) * (not zero)
             self.decay_u = np.exp(-self.chi_u * self.dt / n.eta)
             self.decay_v = np.exp(-self.chi_v * self.dt / n.eta)
             self.h_ref = geometry.reference_length(spec.body)

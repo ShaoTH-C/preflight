@@ -23,6 +23,25 @@ struct View {
 
 fn nU() -> u32 { return (V.nx + 1u) * V.ny; }
 
+fn chiCell(i: i32, j: i32) -> f32 {
+  let ci = clamp(i, 0, i32(V.nx) - 1);
+  let cj = clamp(j, 0, i32(V.ny) - 1);
+  return chi[u32(ci) * V.ny + u32(cj)];
+}
+
+// Interpolated, or a circle looks like a staircase
+fn chiAt(wx: f32, wy: f32) -> f32 {
+  let gx = wx / V.h - 0.5;
+  let gy = wy / V.h - 0.5;
+  let i0 = i32(floor(gx));
+  let j0 = i32(floor(gy));
+  let fx = clamp(gx - f32(i0), 0.0, 1.0);
+  let fy = clamp(gy - f32(j0), 0.0, 1.0);
+  let a = mix(chiCell(i0, j0), chiCell(i0 + 1, j0), fx);
+  let b = mix(chiCell(i0, j0 + 1), chiCell(i0 + 1, j0 + 1), fx);
+  return clamp(mix(a, b, fy), 0.0, 1.0);
+}
+
 fn uAt(i: i32, j: i32) -> f32 { return vel[u32(i) * V.ny + u32(j)]; }
 fn vAt(i: i32, j: i32) -> f32 { return vel[nU() + u32(i) * (V.ny + 1u) + u32(j)]; }
 
@@ -92,26 +111,32 @@ fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
 
 @fragment
 fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let wx = V.camX + pos.x / V.scale;
+  let wy = V.camY + (V.canvasH - pos.y) / V.scale;
+
+  // fwidth needs uniform control flow, so before any branch
+  let c = chiAt(wx, wy);
+  let w = max(fwidth(c), 1e-6);
+
   if (V.barPx > 0.0
       && pos.y >= V.barY && pos.y <= V.barY + 2.0
       && pos.x >= 16.0 && pos.x <= 16.0 + V.barPx) {
     return vec4f(RULE, 1.0);
   }
-
-  let wx = V.camX + pos.x / V.scale;
-  let wy = V.camY + (V.canvasH - pos.y) / V.scale;
   if (wx < 0.0 || wx >= f32(V.nx) * V.h || wy < 0.0 || wy >= f32(V.ny) * V.h) {
     return vec4f(0.0);
   }
 
   let i = clamp(i32(wx / V.h), 0, i32(V.nx) - 1);
   let j = clamp(i32(wy / V.h), 0, i32(V.ny) - 1);
-  if (chi[u32(i) * V.ny + u32(j)] > 0.5) { return vec4f(BODY, 1.0); }
-
   let value = sampleField(i, j);
   let r = max(range[0], 1e-9);
-  if (V.field == 1u) { return vec4f(sequential(value / r), 1.0); }
-  return vec4f(diverging(value / r), 1.0);
+  var rgb = diverging(value / r);
+  if (V.field == 1u) { rgb = sequential(value / r); }
+
+  rgb = mix(rgb, BODY, c);
+  rgb = mix(rgb, RULE, 1.0 - smoothstep(0.0, 1.5 * w, abs(c - 0.5)));
+  return vec4f(rgb, 1.0);
 }
 
 var<workgroup> wField: atomic<u32>;
