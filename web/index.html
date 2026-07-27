@@ -6,8 +6,35 @@
     <title>wakelab - 2D flow past a body</title>
   </head>
   <body>
+    <script>
+      window.wakelabFail = function (what) {
+        var box = document.getElementById('fatal');
+        if (!box) return;
+        box.hidden = false;
+        box.textContent = 'wakelab did not start: ' + what
+          + '. Nothing below this line is a result.';
+        var status = document.getElementById('status');
+        if (status) {
+          status.textContent = 'stopped';
+          status.dataset.error = '1';
+        }
+        var verdict = document.getElementById('verdict');
+        if (verdict) verdict.textContent = 'nothing was solved';
+      };
+      addEventListener('error', function (e) {
+        window.wakelabFail(e.message || 'script error');
+      });
+      addEventListener('unhandledrejection', function (e) {
+        window.wakelabFail((e.reason && e.reason.message) || String(e.reason));
+      });
+      // A module that never runs throws nothing
+      setTimeout(function () {
+        if (!window.wakelabAlive) window.wakelabFail('the application module never ran');
+      }, 15000);
+    </script>
     <div class="wrap">
       <h1>wakelab</h1>
+      <p class="blocked" id="fatal" hidden></p>
       <p class="lede">
         2D incompressible flow past a body, solved in the browser. Every number
         is reported with the checks that decide whether it means anything.

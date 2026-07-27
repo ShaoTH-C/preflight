@@ -2,7 +2,9 @@ import type { BodyKind, CaseSpec } from '@contract';
 import { DEFAULT_NUMERICS, SCHEMA_VERSION } from '@contract';
 
 export type FieldName = 'vorticity' | 'speed' | 'pressure';
-export type Shape = Extract<BodyKind, 'circle' | 'square' | 'naca'>;
+export type Shape = BodyKind;
+
+const isSection = (s: Shape) => s === 'naca' || s === 'polygon';
 
 // restat keeps the flow and restarts the averages
 export type Change = 'rebuild' | 'restat' | 'redraw';
@@ -121,7 +123,7 @@ function row(host: HTMLElement, label: string, control: HTMLElement): Row {
   const root = el('div', 'ctl');
   const note = el('p', 'hint');
   note.hidden = true;
-  root.append(el('label', undefined, label), control, el('span', 'val'), note);
+  root.append(el('span', 'val'), el('label', undefined, label), control, note);
   host.append(root);
   return { root, readout: root.querySelector('.val')!, note };
 }
@@ -246,7 +248,7 @@ export class Controls {
     ly.onchange = () => this.commit('rebuild');
 
     const sor = slider(4, 128, 4, s.sorSweeps);
-    this.sweepRow = row(grid, 'pressure sweeps per step', sor);
+    this.sweepRow = row(grid, 'pressure sweeps', sor);
     this.readouts.set('sorSweeps', this.sweepRow.readout);
     sor.oninput = () => {
       s.sorSweeps = Number(sor.value);

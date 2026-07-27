@@ -62,7 +62,7 @@ export function naca4(code: string, n = 200): number[][] {
 }
 
 // NASA TM-4741 p.8
-const MEAN_LINES: Record<string, [number, number, number]> = {
+export const MEAN_LINES: Record<string, [number, number, number]> = {
   210: [0.05, 0.0580, 361.400],
   220: [0.10, 0.1260, 51.640],
   230: [0.15, 0.2025, 15.957],
@@ -228,6 +228,8 @@ const DESIGNATION = /^\s*(?:naca[\s\-_]*)?(\d{4,5})\s*$/i;
 
 const SAME_POINT = 1e-6;
 
+const COORDINATE_LINES = 5;
+
 function pair(line: string): [number, number] | null {
   const parts = line.split(/\s+/).filter((s) => s.length > 0);
   if (parts.length !== 2 || !parts.every((v) => NUMBER.test(v))) return null;
@@ -315,7 +317,7 @@ export function parseAirfoil(text: string): Airfoil {
     fixes.push('reversed');
   }
 
-  return { name, points: pts, fixes };
+  return { name, points: pts.map(([x, y]) => [x - 0.5, y]), fixes };
 }
 
 export function parseDesignation(s: string): { kind: 'naca4' | 'naca5'; code: string } | null {
@@ -327,4 +329,20 @@ export function parseDesignation(s: string): { kind: 'naca4' | 'naca5'; code: st
     return MEAN_LINES[code.slice(0, 3)] ? { kind: 'naca5', code } : null;
   }
   return { kind: 'naca4', code };
+}
+
+export function looksLikeCoordinates(text: string): boolean {
+  return text.split(/\r\n|\n|\r/).filter((l) => l.trim()).length > COORDINATE_LINES;
+}
+
+export function sectionPoints(text: string, n = 200): Airfoil | null {
+  if (looksLikeCoordinates(text)) return parseAirfoil(text);
+  const d = parseDesignation(text);
+  if (d === null) return null;
+  const gen = d.kind === 'naca5' ? naca5 : naca4;
+  return {
+    name: `NACA ${d.code}`,
+    points: gen(d.code, n).map(([x, y]) => [x - 0.5, y]),
+    fixes: [],
+  };
 }

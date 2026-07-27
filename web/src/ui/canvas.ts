@@ -175,7 +175,7 @@ export class FieldView {
       `${field}: ${scale}`,
       `zoom ${(this.cam.scale / this.fitScale).toFixed(2)}x`,
       density,
-      barLabel ? `bar = ${barLabel}` : '',
-    ].filter(Boolean).join('   ');
+      barLabel ? `rule = ${barLabel}` : '',
+    ].filter(Boolean).join(', ');
   }
 }

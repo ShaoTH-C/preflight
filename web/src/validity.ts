@@ -3,9 +3,10 @@ import { cellSize, lRef, worst } from '@contract';
 import { CYLINDER_3D_ONSET_RE, GHIA_CITE } from './refdata';
 
 function band(
-  value: number | null, ok: number, marginal: number, higherIsBetter: boolean,
+  value: number | null | undefined, ok: number, marginal: number, higherIsBetter: boolean,
 ): Check['status'] {
-  if (value === null || !Number.isFinite(value)) return 'INVALID';
+  if (value === null || value === undefined) return 'UNVALIDATED';
+  if (!Number.isFinite(value)) return 'INVALID';
   if (higherIsBetter) {
     if (value >= ok) return 'OK';
     return value >= marginal ? 'MARGINAL' : 'INVALID';
@@ -77,9 +78,10 @@ function domain(spec: CaseSpec): Check[] {
 }
 
 function numerics(
-  maxCfl: number, maxDiv: number, diffusionNumber: number, uInf: number, d: number,
+  maxCfl: number | null, maxDiv: number | null, diffusionNumber: number,
+  uInf: number, d: number,
 ): Check[] {
-  const scaled = (maxDiv * d) / uInf;
+  const scaled = maxDiv === null ? null : (maxDiv * d) / uInf;
   return [
     {
       id: 'cfl',
@@ -228,21 +230,23 @@ function leakage(leakMax: number, uInf: number): Check[] {
     id: 'body_leakage',
     status: band(rel, 0.005, 0.02, false),
     measured: rel,
-    threshold: '<=0.5% of u_inf left inside the body (<=2% marginal), which is '
-      + 'about 0.2% and 0.8% of Cd',
-    note: 'the projection puts back what the penalisation removed; '
-      + 'numerics.penalty_iters is the knob, eta is not. Cd bias runs at '
-      + '0.4x the leak, so this is the one check that converts to an error '
-      + 'in the answer',
-    ref: 'bench/ib.py for the leak; the 0.4 factor from Cd bias against leak '
-      + 'over a 400x range of leak (ratio 0.34 to 0.43)',
+    threshold: '<=0.5% of u_inf left inside the body (<=2% marginal), bounding '
+      + 'the Cd bias at 0.25% and 1%',
+    note: 'the projection puts back what the penalisation removed. Cd bias is at '
+      + 'most half the leak, so this is the one check that converts to an error in '
+      + 'the answer, as a bound rather than an estimate. penalty_iters is the knob; '
+      + 'eta does nothing and a smaller time step helps',
+    ref: 'bench/ib.py for the leak. The bound from Cd bias against leak on three '
+      + 'grids over a 400x range: 12 of 12 points fall under 0.5 and the ratio '
+      + 'drops as the leak drops, so 0.5 bounds it and is not a coefficient. eta '
+      + 'measured flat from 1e-3 to 1e-8; leak measured proportional to dt',
   }];
 }
 
 export interface AssessArgs {
   spec: CaseSpec;
-  maxCfl: number;
-  maxDiv: number;
+  maxCfl: number | null;
+  maxDiv: number | null;
   diffusionNumber: number;
   areaRaster?: number | null;
   areaNominal?: number | null;

@@ -8,7 +8,7 @@ struct View {
   camY: f32,
   scale: f32,
   barPx: f32,
-  canvasW: f32,
+  barY: f32,
   canvasH: f32,
 };
 
@@ -92,11 +92,10 @@ fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
 
 @fragment
 fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  if (V.barPx > 0.0) {
-    let top = V.canvasH - 18.0;
-    if (pos.y >= top && pos.y <= top + 2.0 && pos.x >= 16.0 && pos.x <= 16.0 + V.barPx) {
-      return vec4f(RULE, 1.0);
-    }
+  if (V.barPx > 0.0
+      && pos.y >= V.barY && pos.y <= V.barY + 2.0
+      && pos.x >= 16.0 && pos.x <= 16.0 + V.barPx) {
+    return vec4f(RULE, 1.0);
   }
 
   let wx = V.camX + pos.x / V.scale;

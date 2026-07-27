@@ -208,7 +208,7 @@ def _point_to_polyline(pts, poly):
 
 def test_naca5_matches_the_published_23012_ordinates():
     # the coordinate files are from airfoiltools.com, where a4 is -0.1015
-    ref = geometry.parse_airfoil(NACA23012_SELIG).points
+    ref = geometry.parse_airfoil(NACA23012_SELIG).points + np.array([0.5, 0.0])
     assert _point_to_polyline(ref, geometry.naca5("23012", 2001)).max() < 1.3e-3
 
     x = geometry._stations(2001)
@@ -232,10 +232,10 @@ def test_selig_and_lednicer_describe_the_same_section():
     assert b.fixes == ("scaled", "deduped", "te_closed")
 
 
-def test_the_parsed_section_lands_in_naca4s_convention():
+def test_the_parsed_section_arrives_centred_and_ready_for_a_body():
     pts = geometry.parse_airfoil(NACA0021_SELIG).points
-    assert pts[:, 0].min() == 0.0
-    assert pts[:, 0].max() == pytest.approx(1.0, abs=1e-15)
+    assert pts[:, 0].min() == -0.5
+    assert pts[:, 0].max() == pytest.approx(0.5, abs=1e-15)
     assert pts[np.argmax(pts[:, 0]), 1] > 0.0, "starts on the upper trailing edge"
     twice_area = (np.dot(pts[:, 0], np.roll(pts[:, 1], -1))
                   - np.dot(pts[:, 1], np.roll(pts[:, 0], -1)))
@@ -356,7 +356,7 @@ def test_parse_designation(text, want):
 
 
 def test_a_parsed_section_rasterises_to_its_own_area():
-    pts = geometry.parse_airfoil(NACA23012_SELIG).points - np.array([0.5, 0.0])
+    pts = geometry.parse_airfoil(NACA23012_SELIG).points
     body = Body(kind="polygon", x=1.5, y=1.5, d=1.0, points=pts.tolist())
     exact = geometry.nominal_area(body)
     assert exact == pytest.approx(0.0822, abs=5e-4)
@@ -371,13 +371,65 @@ def test_a_parsed_section_rasterises_to_its_own_area():
     assert err[0] > 10 * err[2], err
 
 
+SECTION_INPUTS = ["naca0021", "NACA 23012", " naca-2412 ", "23012", "26012", "spam", "",
+                  "0.1 0.2\n0.3 0.4\n0.5 0.6"]
+
+
+@pytest.mark.parametrize("text,code", [("naca0021", "0021"), ("NACA 23012", "23012"),
+                                       (" naca-2412 ", "2412"), ("23012", "23012")])
+def test_section_points_takes_a_designation(text, code):
+    got = geometry.section_points(text)
+    gen = geometry.naca5 if len(code) == 5 else geometry.naca4
+    assert got.name == f"NACA {code}"
+    assert got.fixes == ()
+    assert np.abs(got.points - (gen(code) - np.array([0.5, 0.0]))).max() == 0.0
+
+
+def test_section_points_takes_a_coordinate_file():
+    got = geometry.section_points(NACA23012_SELIG)
+    want = geometry.parse_airfoil(NACA23012_SELIG)
+    assert got.name == want.name
+    assert got.fixes == want.fixes
+    assert np.abs(got.points - want.points).max() == 0.0
+
+
+def test_section_points_lands_where_body_points_wants_it():
+    for text in ("naca0021", "23012", NACA23012_SELIG, NACA0021_SELIG):
+        pts = geometry.section_points(text).points
+        assert pts[:, 0].max() == pytest.approx(0.5, abs=1e-12)
+        assert pts[:, 0].min() == pytest.approx(-0.5, abs=1e-3)
+
+
+def test_section_points_says_no_rather_than_guessing():
+    for text in ("spam", "", "26012", "2400", "naca"):
+        assert geometry.section_points(text) is None
+
+
+def test_a_broken_coordinate_file_raises_instead_of_returning_none():
+    head, rows = _rows(NACA0021_SELIG)
+    with pytest.raises(ValueError, match="line 5"):
+        geometry.section_points("\n".join([head, *rows[:3], "  0.5  wat", *rows[3:]]))
+
+
+@pytest.mark.parametrize("text,coords", [
+    ("naca0021", False),
+    ("0.1 0.2\n0.3 0.4\n0.5 0.6", False),
+    ("a\nb\nc\nd\ne\nf", True),
+    ("a\n\n\n\nb\n\n\nc\n\n\nd\n\ne", False),
+])
+def test_the_routing_rule(text, coords):
+    assert geometry.looks_like_coordinates(text) is coords
+
+
 NACA5_CODES = ["23012", "23015", "21012", "22012", "24012", "25012",
                "22112", "23112", "24112", "25112"]
 DESIGNATIONS = ["naca0021", "NACA 23012", " naca-2412 ", "0012", "26012", "n0012", ""]
 
 XCHECK = """
 import {{ readFileSync }} from 'node:fs';
-import {{ naca4, naca5, parseAirfoil, parseDesignation }} from {mod};
+import {{
+  looksLikeCoordinates, naca4, naca5, parseAirfoil, parseDesignation, sectionPoints,
+}} from {mod};
 
 const job = JSON.parse(readFileSync(0, 'utf8'));
 const parsed = {{}};
@@ -389,11 +441,20 @@ for (const [k, text] of Object.entries(job.files)) {{
     parsed[k] = {{ error: e.message }};
   }}
 }}
+const sections = job.sections.map((s) => {{
+  try {{
+    const a = sectionPoints(s);
+    return {{ routed: looksLikeCoordinates(s), got: a }};
+  }} catch (e) {{
+    return {{ routed: looksLikeCoordinates(s), error: e.message }};
+  }}
+}});
 process.stdout.write(JSON.stringify({{
   naca4: job.naca4.map((c) => naca4(c, job.n)),
   naca5: job.naca5.map((c) => naca5(c, job.n)),
   parsed,
   designations: job.designations.map((s) => parseDesignation(s)),
+  sections,
 }}));
 """
 
@@ -419,6 +480,7 @@ def web(tmp_path_factory):
         "naca4": ["0012", "2412", "0021", "6409"],
         "naca5": NACA5_CODES,
         "designations": DESIGNATIONS,
+        "sections": [*SECTION_INPUTS, NACA23012_SELIG, NACA23012_LEDNICER],
         "files": {
             "selig": NACA23012_SELIG,
             "lednicer": NACA23012_LEDNICER,
@@ -465,6 +527,25 @@ def test_the_two_designation_parsers_agree(web):
     got, _ = web
     for text, theirs in zip(DESIGNATIONS, got["designations"]):
         assert geometry.parse_designation(text) == theirs, text
+
+
+def test_the_two_section_entry_points_agree(web):
+    got, job = web
+    for text, theirs in zip(job["sections"], got["sections"]):
+        label = text[:20]
+        assert geometry.looks_like_coordinates(text) is theirs["routed"], label
+        if "error" in theirs:
+            with pytest.raises(ValueError):
+                geometry.section_points(text)
+            continue
+        mine = geometry.section_points(text)
+        if theirs["got"] is None:
+            assert mine is None, label
+            continue
+        assert mine is not None, label
+        assert mine.name == theirs["got"]["name"], label
+        assert list(mine.fixes) == theirs["got"]["fixes"], label
+        assert np.abs(mine.points - np.asarray(theirs["got"]["points"])).max() < 1e-15
 
 
 NACA23012_SELIG = """NACA 23012  12%

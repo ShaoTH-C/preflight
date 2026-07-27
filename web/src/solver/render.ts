@@ -159,12 +159,11 @@ export class FieldRenderer {
   private writeUniform(field: FieldName, cam: Camera, barPx: number) {
     const u32 = new Uint32Array(this.words, 0, 3);
     const f32 = new Float32Array(this.words, 12, 8);
+    const height = this.canvas.height;
+    const floor = height + cam.y * cam.scale;
+    const barY = Math.min(height - 18, Math.max(4, floor - 12));
     u32.set([this.nx, this.ny, FIELD_CODE[field]]);
-    f32.set([
-      this.h, 1,
-      cam.x, cam.y, cam.scale, barPx,
-      this.canvas.width, this.canvas.height,
-    ]);
+    f32.set([this.h, 1, cam.x, cam.y, cam.scale, barPx, barY, height]);
     this.device.queue.writeBuffer(this.uniform, 0, this.words);
   }
 

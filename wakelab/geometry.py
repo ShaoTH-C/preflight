@@ -202,6 +202,8 @@ _DESIGNATION = re.compile(r"\s*(?:naca[\s\-_]*)?(\d{4,5})\s*", re.IGNORECASE)
 
 _SAME_POINT = 1e-6
 
+_COORDINATE_LINES = 5
+
 
 def _pair(line: str) -> tuple[float, float] | None:
     parts = line.split()
@@ -232,6 +234,7 @@ def _is_lednicer(head: tuple[float, float], rest: int) -> bool:
 
 
 def parse_airfoil(text: str) -> Airfoil:
+    # centred on x=0 like Body.points, naca4 and naca5 start at x=0
     # splitlines() also breaks on form feed and U+2028, javascript does not
     lines = [(i + 1, ln.strip()) for i, ln in enumerate(re.split(r"\r\n|\n|\r", text))]
     lines = [(i, ln) for i, ln in lines if ln]
@@ -281,7 +284,7 @@ def parse_airfoil(text: str) -> Airfoil:
         pts = pts[::-1]
         fixes.append("reversed")
 
-    return Airfoil(name, pts, tuple(fixes))
+    return Airfoil(name, pts - np.array([0.5, 0.0]), tuple(fixes))
 
 
 def parse_designation(s: str) -> dict[str, str] | None:
@@ -294,3 +297,18 @@ def parse_designation(s: str) -> dict[str, str] | None:
     if len(code) == 5:
         return {"kind": "naca5", "code": code} if code[:3] in _MEAN_LINES else None
     return {"kind": "naca4", "code": code}
+
+
+def looks_like_coordinates(text: str) -> bool:
+    return sum(1 for ln in re.split(r"\r\n|\n|\r", text)
+               if ln.strip()) > _COORDINATE_LINES
+
+
+def section_points(text: str, n: int = 200) -> Airfoil | None:
+    if looks_like_coordinates(text):
+        return parse_airfoil(text)
+    d = parse_designation(text)
+    if d is None:
+        return None
+    gen = naca5 if d["kind"] == "naca5" else naca4
+    return Airfoil(f"NACA {d['code']}", gen(d["code"], n) - np.array([0.5, 0.0]), ())

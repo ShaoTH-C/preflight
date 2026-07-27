@@ -9,8 +9,8 @@ export interface PanelData {
   series: Series;
   tStatsStart: number;
   t: number;
-  maxDiv: number;
-  maxCfl: number;
+  maxDiv: number | null;
+  maxCfl: number | null;
   triggerT: number;
   refKind: 'frontal' | 'chord';
   refLength: number;
@@ -155,10 +155,11 @@ export class Panel {
       this.verdict.textContent = `All ${v.checks.length} checks pass.`;
       return;
     }
-    this.verdict.append(
-      document.createTextNode(`${bad.length} of ${v.checks.length} checks not OK: `),
-      el('span', v.verdict === 'INVALID' ? 'err' : undefined, bad.map((c) => c.id).join(', ')),
-    );
+    this.verdict.append(`${bad.length} of ${v.checks.length} checks not OK: `);
+    bad.forEach((c, i) => {
+      this.verdict.append(el('span', c.status === 'INVALID' ? 'err' : undefined, c.id));
+      if (i < bad.length - 1) this.verdict.append(', ');
+    });
   }
 
   private byId(checks: Check[], ids: string[]): Check | null {
@@ -185,11 +186,12 @@ export class Panel {
       warnings.push(`window opens before the wake trigger stops at t = ${num(d.triggerT)}`);
     }
 
+    const unmeasured = 'not sampled yet';
     const rows = [
-      rowOf(['max |div u|', num(d.maxDiv), statusCell(residual?.status ?? 'UNVALIDATED')],
-        ['name', 'num']),
-      rowOf(['max CFL', num(d.maxCfl), statusCell(cfl?.status ?? 'UNVALIDATED')],
-        ['name', 'num']),
+      rowOf(['max |div u|', d.maxDiv === null ? unmeasured : num(d.maxDiv),
+        statusCell(residual?.status ?? 'UNVALIDATED')], ['name', 'num']),
+      rowOf(['max CFL', d.maxCfl === null ? unmeasured : num(d.maxCfl),
+        statusCell(cfl?.status ?? 'UNVALIDATED')], ['name', 'num']),
       rowOf([
         'averaging window',
         s ? `t ${num(s.tFrom)} to ${num(s.tTo)}` : `opens at t = ${num(d.tStatsStart)}`,
@@ -201,8 +203,9 @@ export class Panel {
     if (s) {
       rows.push(rowOf([
         'Cd excursion',
-        `${num(s.excursion)}x window rms`,
-        el('td', 'dim', `a clean limit cycle gives ${LIMIT_CYCLE_EXCURSION.toFixed(2)}`),
+        `${num(s.excursion)}x window rms`
+          + ` (a clean limit cycle gives ${LIMIT_CYCLE_EXCURSION.toFixed(2)})`,
+        el('td'),
       ], ['name', 'num']));
     }
     for (const w of warnings) {
@@ -259,7 +262,9 @@ export class Panel {
     }
 
     const ld = s.cdMean !== 0 ? s.clMean / s.cdMean : null;
-    line('Cd mean', coef(s.cdMean), 'cd', `Cd x ${sym} = ${coef(s.cdMean * d.refLength)}`, true);
+    const scaled = Math.abs(d.refLength - 1) > 1e-9
+      ? `Cd x ${sym} = ${coef(s.cdMean * d.refLength)}` : '';
+    line('Cd mean', coef(s.cdMean), 'cd', scaled, true);
     line('Cd rms', coef(s.cdRms), 'cd', '', true);
     line('Cd max', coef(s.cdMax), 'cd', '', true);
     line('Cl mean', coef(s.clMean), 'cl',

@@ -11,9 +11,19 @@ import { Controls, SOR_DIVERGES_BELOW, autostart, buildSpec } from './ui/control
 import { Panel } from './ui/panel';
 import { Series, stats } from './ui/series';
 
+declare global {
+  interface Window {
+    wakelabAlive?: boolean;
+    wakelabFail?: (what: string) => void;
+  }
+}
+
+// index.html waits for this
+window.wakelabAlive = true;
+
 const BATCH = 32;
 
-const STATS_EVERY = 15;
+const STATS_EVERY = 4;
 
 interface Rig {
   solver: GpuSolver;
@@ -43,9 +53,10 @@ const series = new Series();
 let rig: Rig | null = null;
 let generation = 0;
 let running = false;
-let maxCfl = 0;
-let maxDiv = 0;
-let leakMax = 0;
+// null until the GPU was read once, 0 would count as a pass
+let maxCfl: number | null = null;
+let maxDiv: number | null = null;
+let leakMax: number | null = null;
 let stepsPerSecond = 0;
 let failure = '';
 
@@ -73,6 +84,7 @@ function halt(message: string) {
   running = false;
   controls.setRunning(false);
   status();
+  if (!rig) window.wakelabFail?.(message);
 }
 
 function status() {
@@ -123,9 +135,10 @@ function rawReport(summary: ReturnType<typeof stats>): string {
     '',
     `${pad('step')}${solver.steps}`,
     `${pad('t')}${solver.t.toFixed(4)} d/u`,
-    `${pad('max cfl')}${maxCfl.toFixed(4)}`,
-    `${pad('max |div u|')}${maxDiv.toExponential(4)}`,
-    `${pad('body leak')}${(100 * leakMax).toFixed(3)} % of u_inf`,
+    `${pad('max cfl')}${maxCfl === null ? 'not sampled yet' : maxCfl.toFixed(4)}`,
+    `${pad('max |div u|')}${maxDiv === null ? 'not sampled yet' : maxDiv.toExponential(4)}`,
+    `${pad('body leak')}${leakMax === null
+      ? 'not sampled yet' : `${(100 * leakMax).toFixed(3)} % of u_inf`}`,
   ];
   if (summary) {
     lines.push(
@@ -212,8 +225,9 @@ async function collectStats() {
   const { solver } = rig;
   const s = await view.readStats();
   if (!s) return;
-  maxCfl = Math.max(maxCfl, (s.maxVel * solver.dt) / solver.h);
-  if (solver.steps > 0) leakMax = Math.max(leakMax, s.leak / solver.spec.flow.u_inf);
+  maxCfl = Math.max(maxCfl ?? 0, (s.maxVel * solver.dt) / solver.h);
+  // before the first step the body is full of free stream
+  if (solver.steps > 0) leakMax = Math.max(leakMax ?? 0, s.leak / solver.spec.flow.u_inf);
 }
 
 async function frame() {
@@ -235,7 +249,7 @@ async function frame() {
       }
       series.push(s.t, cd, cl);
     }
-    maxDiv = Math.max(maxDiv, await active.solver.maxDivergence());
+    maxDiv = Math.max(maxDiv ?? 0, await active.solver.maxDivergence());
     if (mine !== generation) return;
     paint();
     if (active.solver.steps % (STATS_EVERY * BATCH) < BATCH) await collectStats();
@@ -262,37 +276,35 @@ async function rebuild() {
   controls.setRunning(false);
   failure = '';
   series.clear();
-  maxCfl = 0;
-  maxDiv = 0;
-  leakMax = 0;
+  maxCfl = null;
+  maxDiv = null;
+  leakMax = null;
   stepsPerSecond = 0;
   rig = null;
   status();
 
-  const spec = buildSpec(controls.settings);
-  let next: Rig;
   try {
-    next = await assemble(spec);
+    const spec = buildSpec(controls.settings);
+    const next = await assemble(spec);
+    if (mine !== generation) return;
+    rig = next;
+    next.solver.sorSweeps = controls.settings.sorSweeps;
+
+    view.setSpec(spec, next.solver.handles(), next.chi);
+    controls.setDerived([
+      `grid  ${spec.domain.nx} x ${spec.domain.ny} = ${spec.domain.nx * spec.domain.ny} cells`,
+      `h     ${cellSize(spec).toExponential(3)} d`,
+      `dt    ${next.solver.dt.toExponential(3)} d/u`,
+      `nu    ${next.solver.nu.toExponential(3)}`,
+      `body  x = ${spec.body!.x} d, ${spec.domain.lx - spec.body!.x} d of wake`,
+      `spec  angle_deg = ${spec.body!.angle_deg}`,
+    ]);
+    paint();
+    await collectStats();
+    refresh();
   } catch (e) {
     halt(String(e instanceof Error ? e.message : e));
-    return;
   }
-  if (mine !== generation) return;
-  rig = next;
-  next.solver.sorSweeps = controls.settings.sorSweeps;
-
-  view.setSpec(spec, next.solver.handles(), next.chi);
-  controls.setDerived([
-    `grid  ${spec.domain.nx} x ${spec.domain.ny} = ${spec.domain.nx * spec.domain.ny} cells`,
-    `h     ${cellSize(spec).toExponential(3)} d`,
-    `dt    ${next.solver.dt.toExponential(3)} d/u`,
-    `nu    ${next.solver.nu.toExponential(3)}`,
-    `body  x = ${spec.body!.x} d, ${spec.domain.lx - spec.body!.x} d of wake`,
-    `spec  angle_deg = ${spec.body!.angle_deg}`,
-  ]);
-  paint();
-  await collectStats();
-  refresh();
 }
 
 function toggle() {
@@ -311,8 +323,8 @@ controls.onChange = (change) => {
   if (change === 'restat' && rig) {
     rig.solver.sorSweeps = controls.settings.sorSweeps;
     series.clear();
-    maxCfl = 0;
-    maxDiv = 0;
+    maxCfl = null;
+    maxDiv = null;
   }
   paint();
   refresh();

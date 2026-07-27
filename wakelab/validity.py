@@ -22,14 +22,21 @@ def _band(value, ok, marginal, higher_is_better):
 
 
 def _resolution(spec, h):
+    from wakelab import geometry
+
     d = spec.body.d
-    n_body = d / h
+    poly = geometry.contour(spec.body)
+    span = d if poly is None else float(min(np.ptp(poly[:, 0]), np.ptp(poly[:, 1]))) * d
+    n_body = span / h
+    thin = poly is not None and span < 0.5 * d
     yield Check(
         id="resolution_body",
         status=_band(n_body, 20.0, 10.0, True),
         measured=float(n_body),
-        threshold=">=20 cells across the body (>=10 marginal)",
-        note="a staircased body is a different body",
+        threshold=">=20 cells across the narrowest part of the body (>=10 marginal)",
+        note=("the thickness, not the chord: this section is "
+              f"{span / d:.3f} of its nominal size across"
+              if thin else "a staircased body is a different body"),
         ref="PROVISIONAL: replace with the value the grid study earns",
     )
 

@@ -9,8 +9,11 @@ const url = process.argv[2];
 const expression = process.argv[3];
 const shotArg = process.argv.indexOf('--shot');
 const shot = shotArg > 0 ? process.argv[shotArg + 1] : null;
-const [shotPath, shotSize] = shot ? shot.split(':') : [null, null];
-const [shotW, shotH] = (shotSize ?? '1600x1000').split('x').map(Number);
+// last colon, a Windows path has one too
+const cut = shot ? shot.lastIndexOf(':') : -1;
+const sized = cut > 1 && /^\d+x\d+$/.test(shot.slice(cut + 1));
+const shotPath = sized ? shot.slice(0, cut) : shot;
+const [shotW, shotH] = (sized ? shot.slice(cut + 1) : '1600x1000').split('x').map(Number);
 if (!url || !expression) {
   console.error('usage: node tools/headless.mjs <url> "<expression>"');
   process.exit(2);
