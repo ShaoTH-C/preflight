@@ -12,26 +12,17 @@ const UNIT: Record<FieldName, string> = {
   vorticity: 'u∞/d', speed: 'u∞', pressure: 'u∞²',
 };
 
-function span(text: string, cls?: string) {
-  const s = document.createElement('span');
-  if (cls) s.className = cls;
-  s.textContent = text;
-  return s;
-}
-
 export class FieldView {
   private renderer: FieldRenderer | null = null;
   private spec: CaseSpec | null = null;
   private cam: Camera = { x: 0, y: 0, scale: 1 };
   private fitScale = 1;
-  private dark = matchMedia('(prefers-color-scheme: dark)');
   private field: FieldName = 'vorticity';
   private range = 0;
   private dragging: { px: number; py: number } | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private legend: HTMLElement) {
     new ResizeObserver(() => this.resize()).observe(canvas);
-    this.dark.addEventListener('change', () => this.draw(this.field));
     this.bindInput();
     this.resize();
   }
@@ -156,32 +147,35 @@ export class FieldView {
     this.field = field;
     if (!this.renderer || !this.spec) return;
     const bar = this.bar();
-    this.renderer.draw(field, this.cam, this.dark.matches, bar.px);
+    this.renderer.draw(field, this.cam, bar.px);
     this.paintLegend(field, bar.label);
   }
 
   async readStats(): Promise<Stats | null> {
     const s = (await this.renderer?.readStats()) ?? null;
-    if (s) this.range = s.range;
+    if (s && this.spec) {
+      this.range = s.range;
+      this.paintLegend(this.field, this.bar().label);
+    }
     return s;
   }
 
   private paintLegend(field: FieldName, barLabel: string) {
     const signed = field !== 'speed';
     const r = this.range;
-    const digits = r < 0.1 ? 4 : r < 10 ? 3 : 2;
+    const scale = r > 0
+      ? `${signed ? (-r).toFixed(4) : '0.0000'} to ${r.toFixed(4)} ${UNIT[field]}`
+      : 'not measured yet';
     const cellsPerPx = this.dpr() / (this.cam.scale * cellSize(this.spec!));
     const density = cellsPerPx >= 1
-      ? `${cellsPerPx.toFixed(1)} cells/px`
-      : `${(1 / cellsPerPx).toFixed(1)} px/cell`;
+      ? `${cellsPerPx.toFixed(1)} cells per pixel`
+      : `${(1 / cellsPerPx).toFixed(1)} pixels per cell`;
 
-    this.legend.replaceChildren(
-      span(field, 'name'),
-      span(r > 0 ? `${signed ? '-' + r.toFixed(digits) : '0'} … +${r.toFixed(digits)}` : '—'),
-      span(UNIT[field]),
-      span(`zoom ${(this.cam.scale / this.fitScale).toFixed(2)}x`),
-      span(density),
-      span(barLabel ? `bar ${barLabel}` : ''),
-    );
+    this.legend.textContent = [
+      `${field}: ${scale}`,
+      `zoom ${(this.cam.scale / this.fitScale).toFixed(2)}x`,
+      density,
+      barLabel ? `bar = ${barLabel}` : '',
+    ].filter(Boolean).join('   ');
   }
 }

@@ -232,7 +232,8 @@ def _is_lednicer(head: tuple[float, float], rest: int) -> bool:
 
 
 def parse_airfoil(text: str) -> Airfoil:
-    lines = [(i + 1, ln.strip()) for i, ln in enumerate(text.splitlines())]
+    # splitlines() also breaks on form feed and U+2028, javascript does not
+    lines = [(i + 1, ln.strip()) for i, ln in enumerate(re.split(r"\r\n|\n|\r", text))]
     lines = [(i, ln) for i, ln in lines if ln]
     if not lines:
         raise ValueError("no data in airfoil file")
@@ -248,6 +249,9 @@ def parse_airfoil(text: str) -> Airfoil:
         rows = rows[:nu][::-1] + rows[nu:]  # both surfaces run nose to tail
     else:
         rows = _coordinates(lines)
+
+    if len(rows) < 20:
+        raise ValueError(f"{len(rows)} points is too few to resolve a section")
 
     pts = np.asarray(rows, dtype=float)
     fixes = []
@@ -270,9 +274,6 @@ def parse_airfoil(text: str) -> Airfoil:
         fixes.append("deduped")
     if not closed:
         fixes.append("te_closed")
-
-    if len(pts) < 20:
-        raise ValueError(f"{len(pts)} points is too few to resolve a section")
 
     twice_area = np.dot(pts[:, 0], np.roll(pts[:, 1], -1)) \
         - np.dot(pts[:, 1], np.roll(pts[:, 0], -1))

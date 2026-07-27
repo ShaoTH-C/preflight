@@ -1,7 +1,7 @@
 import './style.css';
 
 import type { CaseSpec } from '@contract';
-import { cellSize } from '@contract';
+import { cellSize, refKind } from '@contract';
 import { axis, nominalArea, volumeFraction } from './geometry/shapes';
 import { GpuSolver } from './solver/gpu';
 import type { Chi } from './solver/render';
@@ -22,13 +22,22 @@ interface Rig {
   areaNominal: number;
 }
 
-const canvas = document.getElementById('field') as HTMLCanvasElement;
-const legend = document.getElementById('legend')!;
-const statusEl = document.getElementById('status')!;
+const pick = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const canvas = pick<HTMLCanvasElement>('field');
+const legend = pick('legend');
+const statusEl = pick('status');
+const rawEl = pick('raw');
+const dlTxt = pick<HTMLAnchorElement>('dl-txt');
+const dlCsv = pick<HTMLAnchorElement>('dl-csv');
 
 const view = new FieldView(canvas, legend);
-const controls = new Controls(document.getElementById('controls')!);
-const panel = new Panel(document.getElementById('panel')!, document.getElementById('verdict')!);
+const controls = new Controls(pick('controls'));
+const panel = new Panel(
+  { run: pick('run'), results: pick('results'), checks: pick('checks'), verdict: pick('verdict') },
+  pick<HTMLCanvasElement>('trace'),
+  pick('trace-caption'),
+);
 const series = new Series();
 
 let rig: Rig | null = null;
@@ -85,6 +94,74 @@ function status() {
     + ` · ${running ? 'running' : 'paused'}`;
 }
 
+function rawReport(summary: ReturnType<typeof stats>): string {
+  if (!rig) return '';
+  const { solver } = rig;
+  const s = solver.spec;
+  const b = s.body!;
+  const pad = (k: string) => k.padEnd(16, ' ');
+  const lines = [
+    `case            ${s.name}`,
+    `solver          wakelab webgpu, red-black SOR to a fixed budget`,
+    '',
+    `${pad('grid')}${s.domain.nx} x ${s.domain.ny} = ${s.domain.nx * s.domain.ny} cells`,
+    `${pad('h')}${cellSize(s).toExponential(4)} d`,
+    `${pad('domain')}${s.domain.lx} x ${s.domain.ly} d`,
+    `${pad('body')}${b.kind}${b.naca ? ` ${b.naca}` : ''} at x = ${b.x} d, y = ${b.y} d`,
+    `${pad('angle_deg')}${b.angle_deg} (positive is nose up)`,
+    `${pad('reference')}${refKind(b)} = ${solver.hRef.toFixed(6)} d`,
+    '',
+    `${pad('re')}${s.flow.re}`,
+    `${pad('nu')}${solver.nu.toExponential(4)}`,
+    `${pad('u_inf')}${s.flow.u_inf}`,
+    `${pad('walls')}${s.flow.walls}`,
+    `${pad('dt')}${solver.dt.toExponential(4)} d/u`,
+    `${pad('diffusion')}${((solver.nu * solver.dt) / solver.h ** 2).toExponential(4)}`,
+    `${pad('sor sweeps')}${solver.sorSweeps}`,
+    `${pad('penalty iters')}${s.numerics.penalty_iters}`,
+    `${pad('eta')}${s.numerics.eta}`,
+    '',
+    `${pad('step')}${solver.steps}`,
+    `${pad('t')}${solver.t.toFixed(4)} d/u`,
+    `${pad('max cfl')}${maxCfl.toFixed(4)}`,
+    `${pad('max |div u|')}${maxDiv.toExponential(4)}`,
+    `${pad('body leak')}${(100 * leakMax).toFixed(3)} % of u_inf`,
+  ];
+  if (summary) {
+    lines.push(
+      '',
+      `${pad('window')}t ${summary.tFrom.toFixed(3)} .. ${summary.tTo.toFixed(3)}`
+        + `, n = ${summary.n}`,
+      `${pad('cd_mean')}${summary.cdMean.toFixed(6)}`,
+      `${pad('cd_rms')}${summary.cdRms.toFixed(6)}`,
+      `${pad('cd_max')}${summary.cdMax.toFixed(6)}`,
+      `${pad('cl_mean')}${summary.clMean.toFixed(6)}`,
+      `${pad('cl_rms')}${summary.clRms.toFixed(6)}`,
+      `${pad('cl_max')}${summary.clMax.toFixed(6)}`,
+      `${pad('st')}${summary.st === null ? 'none' : summary.st.toFixed(6)}`,
+      `${pad('cycles')}${summary.cycles.toFixed(2)}`,
+    );
+  } else {
+    lines.push('', 'no averaging window yet');
+  }
+  return lines.join('\n');
+}
+
+function seriesCsv(): string {
+  const rows = ['t,cd,cl'];
+  for (let i = 0; i < series.length; i++) {
+    rows.push(`${series.t[i]},${series.cd[i]},${series.cl[i]}`);
+  }
+  return rows.join('\n');
+}
+
+function attach(link: HTMLAnchorElement, text: string, type: string) {
+  if (link.dataset.url) URL.revokeObjectURL(link.dataset.url);
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  link.dataset.url = url;
+  link.href = url;
+}
+
 function refresh() {
   if (!rig) return;
   const { solver } = rig;
@@ -112,10 +189,16 @@ function refresh() {
     maxDiv,
     maxCfl,
     triggerT: solver.spec.numerics.trigger_t,
+    refKind: refKind(solver.spec.body!),
+    refLength: solver.hRef,
     keepsImpulsiveStart: series.length > 0 && series.from(tStatsStart) === 0
       && series.t[0] <= 1.5 * solver.dt,
     keepsTrigger: tStatsStart < solver.spec.numerics.trigger_t,
   });
+  const raw = rawReport(summary);
+  rawEl.textContent = raw;
+  attach(dlTxt, raw, 'text/plain');
+  attach(dlCsv, seriesCsv(), 'text/csv');
   status();
 }
 

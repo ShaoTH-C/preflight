@@ -2,7 +2,6 @@ struct View {
   nx: u32,
   ny: u32,
   field: u32,   // 0 vorticity, 1 speed, 2 pressure
-  dark: u32,
   h: f32,
   uinf: f32,
   camX: f32,
@@ -56,19 +55,12 @@ fn sampleField(i: i32, j: i32) -> f32 {
   return vorticity(i, j);
 }
 
-fn diverging(t: f32, dark: bool) -> vec3f {
-  var a = vec3f(26.0, 71.0, 148.0);
-  var b = vec3f(106.0, 158.0, 220.0);
-  var c = vec3f(247.0, 247.0, 249.0);
-  var d = vec3f(226.0, 128.0, 88.0);
-  var e = vec3f(152.0, 26.0, 22.0);
-  if (dark) {
-    a = vec3f(96.0, 168.0, 255.0);
-    b = vec3f(42.0, 92.0, 156.0);
-    c = vec3f(17.0, 20.0, 26.0);
-    d = vec3f(152.0, 72.0, 42.0);
-    e = vec3f(255.0, 138.0, 88.0);
-  }
+fn diverging(t: f32) -> vec3f {
+  let a = vec3f(26.0, 71.0, 148.0);
+  let b = vec3f(106.0, 158.0, 220.0);
+  let c = vec3f(247.0, 247.0, 249.0);
+  let d = vec3f(226.0, 128.0, 88.0);
+  let e = vec3f(152.0, 26.0, 22.0);
   let x = clamp(t, -1.0, 1.0);
   var rgb = mix(d, e, (x - 0.45) / 0.55);
   if (x < -0.45) { rgb = mix(a, b, (x + 1.0) / 0.55); }
@@ -77,17 +69,11 @@ fn diverging(t: f32, dark: bool) -> vec3f {
   return rgb / 255.0;
 }
 
-fn sequential(t: f32, dark: bool) -> vec3f {
-  var a = vec3f(250.0, 250.0, 252.0);
-  var b = vec3f(152.0, 194.0, 232.0);
-  var c = vec3f(46.0, 104.0, 178.0);
-  var d = vec3f(16.0, 28.0, 66.0);
-  if (dark) {
-    a = vec3f(12.0, 15.0, 20.0);
-    b = vec3f(26.0, 82.0, 108.0);
-    c = vec3f(52.0, 158.0, 142.0);
-    d = vec3f(198.0, 214.0, 152.0);
-  }
+fn sequential(t: f32) -> vec3f {
+  let a = vec3f(250.0, 250.0, 252.0);
+  let b = vec3f(152.0, 194.0, 232.0);
+  let c = vec3f(46.0, 104.0, 178.0);
+  let d = vec3f(16.0, 28.0, 66.0);
   let x = clamp(t, 0.0, 1.0);
   var rgb = mix(c, d, (x - 0.62) / 0.38);
   if (x < 0.3) { rgb = mix(a, b, x / 0.3); }
@@ -95,15 +81,8 @@ fn sequential(t: f32, dark: bool) -> vec3f {
   return rgb / 255.0;
 }
 
-fn bodyColour(dark: bool) -> vec3f {
-  if (dark) { return vec3f(126.0, 136.0, 150.0) / 255.0; }
-  return vec3f(58.0, 64.0, 74.0) / 255.0;
-}
-
-fn outline(dark: bool) -> vec3f {
-  if (dark) { return vec3f(223.0, 228.0, 236.0) / 255.0; }
-  return vec3f(15.0, 18.0, 22.0) / 255.0;
-}
+const BODY = vec3f(51.0, 51.0, 51.0) / 255.0;
+const RULE = vec3f(51.0, 51.0, 51.0) / 255.0;
 
 @vertex
 fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
@@ -116,7 +95,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   if (V.barPx > 0.0) {
     let top = V.canvasH - 18.0;
     if (pos.y >= top && pos.y <= top + 2.0 && pos.x >= 16.0 && pos.x <= 16.0 + V.barPx) {
-      return vec4f(outline(V.dark != 0u), 1.0);
+      return vec4f(RULE, 1.0);
     }
   }
 
@@ -128,13 +107,12 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 
   let i = clamp(i32(wx / V.h), 0, i32(V.nx) - 1);
   let j = clamp(i32(wy / V.h), 0, i32(V.ny) - 1);
-  let dark = V.dark != 0u;
-  if (chi[u32(i) * V.ny + u32(j)] > 0.5) { return vec4f(bodyColour(dark), 1.0); }
+  if (chi[u32(i) * V.ny + u32(j)] > 0.5) { return vec4f(BODY, 1.0); }
 
   let value = sampleField(i, j);
   let r = max(range[0], 1e-9);
-  if (V.field == 1u) { return vec4f(sequential(value / r, dark), 1.0); }
-  return vec4f(diverging(value / r, dark), 1.0);
+  if (V.field == 1u) { return vec4f(sequential(value / r), 1.0); }
+  return vec4f(diverging(value / r), 1.0);
 }
 
 var<workgroup> wField: atomic<u32>;

@@ -42,6 +42,7 @@ export class GpuSolver {
   private maxSteps: number;
   private readForce!: GPUBuffer;
   private readDiv!: GPUBuffer;
+  private reads: Partial<Record<'u' | 'v' | 'p', GPUBuffer>> = {};
 
   private constructor(device: GPUDevice, spec: CaseSpec, maxSteps: number) {
     this.device = device;
@@ -301,16 +302,20 @@ export class GpuSolver {
     }[name] as [GPUBuffer, number, number];
     const [src, offset, count] = plan;
 
-    const dst = this.device.createBuffer({
-      size: count * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
+    // one staging buffer each, callers read all three at once
+    let dst = this.reads[name];
+    if (!dst) {
+      dst = this.device.createBuffer({
+        size: count * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+      this.reads[name] = dst;
+    }
     const enc = this.device.createCommandEncoder();
     enc.copyBufferToBuffer(src, offset, dst, 0, count * 4);
     this.device.queue.submit([enc.finish()]);
     await dst.mapAsync(GPUMapMode.READ);
     const out = new Float32Array(dst.getMappedRange()).slice();
     dst.unmap();
-    dst.destroy();
     return out;
   }
 }

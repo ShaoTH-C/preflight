@@ -7,7 +7,10 @@ from wakelab import refdata
 
 
 def _band(value, ok, marginal, higher_is_better):
-    if value is None or not np.isfinite(value):
+    # Never sampled. A zero would read as a pass
+    if value is None:
+        return "UNVALIDATED"
+    if not np.isfinite(value):
         return "INVALID"
     if higher_is_better:
         if value >= ok:

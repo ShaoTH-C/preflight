@@ -1,3 +1,8 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -113,3 +118,521 @@ def test_volume_fraction_is_bounded():
     chi = geometry.volume_fraction(body, x, y, h)
     assert chi.min() >= 0.0 and chi.max() <= 1.0
     assert chi.sum() * h**2 > 0.0
+
+
+# NASA TM-4741 p.8
+PUBLISHED_K2_OVER_K1 = {"221": 0.000764, "231": 0.00677, "241": 0.0303, "251": 0.1355}
+
+
+def _mean_line(key, x):
+    p, r, k1 = geometry._MEAN_LINES[key]
+    fore = x < r
+    if key[2] == "1":
+        k = (3 * (r - p) ** 2 - r**3) / (1 - r) ** 3
+        slope = -k * (1 - r) ** 3 - r**3
+        dyc = np.where(fore, 3 * (x - r) ** 2 + slope, 3 * k * (x - r) ** 2 + slope)
+    else:
+        dyc = np.where(fore, 3 * x**2 - 6 * r * x + r**2 * (3 - r), -r**3)
+    return dyc * (k1 / 6)
+
+
+def _thin_airfoil(key):
+    th = np.linspace(0.0, np.pi, 200001)
+    dyc = _mean_line(key, 0.5 * (1 - np.cos(th)))
+    a1 = (2 / np.pi) * np.trapezoid(dyc * np.cos(th), th)
+    a2 = (2 / np.pi) * np.trapezoid(dyc * np.cos(2 * th), th)
+    return np.pi * a1, (np.pi / 4) * (a2 - a1)
+
+
+def test_the_reflex_ratio_reproduces_the_published_column():
+    for key, want in PUBLISHED_K2_OVER_K1.items():
+        p, r, _ = geometry._MEAN_LINES[key]
+        got = (3 * (r - p) ** 2 - r**3) / (1 - r) ** 3
+        assert abs(got - want) / want < 5e-4, f"{key}: {got:.6g} vs {want:g}"
+
+
+@pytest.mark.parametrize("key", ["210", "220", "230", "240", "250"])
+def test_the_tabulated_r_puts_max_camber_where_the_designation_says(key):
+    p = geometry._MEAN_LINES[key][0]
+    assert abs(_mean_line(key, np.array([p]))[0]) < 3e-4
+
+
+@pytest.mark.parametrize("key", sorted(geometry._MEAN_LINES))
+def test_k1_delivers_the_design_lift_it_was_tuned_for(key):
+    cl, _ = _thin_airfoil(key)
+    assert abs(cl - 0.3) < (0.009 if key == "210" else 0.005), f"{key}: {cl:.5f}"
+
+
+@pytest.mark.parametrize("plain,reflex", [("220", "221"), ("230", "231"),
+                                          ("240", "241"), ("250", "251")])
+def test_the_reflexed_lines_cancel_the_pitching_moment(plain, reflex):
+    _, cm_plain = _thin_airfoil(plain)
+    _, cm_reflex = _thin_airfoil(reflex)
+    assert abs(cm_reflex) < 0.0014
+    assert abs(cm_reflex) < 0.2 * abs(cm_plain)
+
+
+@pytest.mark.parametrize("code", ["26012", "21112", "20012", "13012", "0012", "230125"])
+def test_naca5_will_not_invent_a_mean_line(code):
+    with pytest.raises(ValueError):
+        geometry.naca5(code)
+
+
+@pytest.mark.parametrize("code,t", [("23012", 0.12), ("23021", 0.21), ("23112", 0.12)])
+def test_naca5_thickness_matches_the_code(code, t):
+    pts = geometry.naca5(code)
+    n = len(pts) // 2
+    upper, lower = pts[: n + 1][::-1], pts[n:]
+    thick = np.interp(upper[:, 0], lower[:, 0], lower[:, 1])
+    got = (upper[:, 1] - thick).max()
+    assert abs(got - t) < 0.005, f"{code}: {got:.4f} vs {t}"
+
+
+def test_naca5_contour_is_closed():
+    pts = geometry.naca5("23012")
+    assert np.allclose(pts[0], pts[-1], atol=1e-12)
+    assert pts[:, 0].max() == pytest.approx(1.0, abs=1e-12)
+    # thickness is normal to the camber line, so the nose passes x=0
+    assert -1e-3 < pts[:, 0].min() < 0.0
+    assert geometry.naca4("2412")[:, 0].min() < 0.0
+
+
+def _point_to_polyline(pts, poly):
+    a, b = poly[:-1], poly[1:]
+    e = b - a
+    w = pts[:, None, :] - a[None, :, :]
+    t = np.clip((w * e[None]).sum(2) / (e * e).sum(1)[None], 0.0, 1.0)
+    d = w - t[:, :, None] * e[None]
+    return np.hypot(d[:, :, 0], d[:, :, 1]).min(1)
+
+
+def test_naca5_matches_the_published_23012_ordinates():
+    # the coordinate files are from airfoiltools.com, where a4 is -0.1015
+    ref = geometry.parse_airfoil(NACA23012_SELIG).points
+    assert _point_to_polyline(ref, geometry.naca5("23012", 2001)).max() < 1.3e-3
+
+    x = geometry._stations(2001)
+    yt = 5 * 0.12 * (0.2969 * np.sqrt(x) - 0.1260 * x - 0.3516 * x**2
+                     + 0.2843 * x**3 - 0.1015 * x**4)
+    p, r, k1 = geometry._MEAN_LINES["230"]
+    yc = np.where(x < r, x**3 - 3 * r * x**2 + r**2 * (3 - r) * x, r**3 * (1 - x))
+    published = geometry._surfaces(x, yt, yc * (k1 / 6), _mean_line("230", x))
+    d = _point_to_polyline(ref, published)
+    assert d.max() < 1.2e-5, f"max {d.max():.3e}"
+    assert np.sqrt((d**2).mean()) < 6e-6
+
+
+def test_selig_and_lednicer_describe_the_same_section():
+    a = geometry.parse_airfoil(NACA23012_SELIG)
+    b = geometry.parse_airfoil(NACA23012_LEDNICER)
+    assert a.name == b.name == "NACA 23012  12%"
+    assert a.points.shape == b.points.shape == (61, 2)
+    assert np.abs(a.points - b.points).max() == 0.0
+    assert a.fixes == ("scaled", "te_closed")
+    assert b.fixes == ("scaled", "deduped", "te_closed")
+
+
+def test_the_parsed_section_lands_in_naca4s_convention():
+    pts = geometry.parse_airfoil(NACA0021_SELIG).points
+    assert pts[:, 0].min() == 0.0
+    assert pts[:, 0].max() == pytest.approx(1.0, abs=1e-15)
+    assert pts[np.argmax(pts[:, 0]), 1] > 0.0, "starts on the upper trailing edge"
+    twice_area = (np.dot(pts[:, 0], np.roll(pts[:, 1], -1))
+                  - np.dot(pts[:, 1], np.roll(pts[:, 0], -1)))
+    naca = geometry.naca4("0021")
+    assert np.sign(twice_area) == np.sign(
+        np.dot(naca[:, 0], np.roll(naca[:, 1], -1))
+        - np.dot(naca[:, 1], np.roll(naca[:, 0], -1)))
+
+
+def _rows(text):
+    head, *rest = text.strip().splitlines()
+    return head, rest
+
+
+def test_whitespace_damage_does_not_change_the_answer():
+    want = geometry.parse_airfoil(NACA0021_SELIG)
+    head, rows = _rows(NACA0021_SELIG)
+    mangled = "\r\n".join(["", "", head, *[r + "   \t" for r in rows], "", ""])
+    got = geometry.parse_airfoil(mangled)
+    assert got.name == want.name
+    assert np.abs(got.points - want.points).max() == 0.0
+
+
+def test_a_percent_chord_file_is_scaled_and_says_so():
+    head, rows = _rows(NACA0021_SELIG)
+    scaled = [f"  {float(a) * 100:.4f}  {float(b) * 100:.4f}" for a, b in
+              (r.split() for r in rows)]
+    got = geometry.parse_airfoil("\n".join([head, *scaled]))
+    assert "scaled" in got.fixes
+    want = geometry.parse_airfoil(NACA0021_SELIG).points
+    assert np.abs(got.points - want).max() < 1e-12
+
+
+def test_a_file_wound_the_other_way_is_turned_round():
+    head, rows = _rows(NACA0021_SELIG)
+    got = geometry.parse_airfoil("\n".join([head, *reversed(rows)]))
+    assert "reversed" in got.fixes
+    want = geometry.parse_airfoil(NACA0021_SELIG).points
+    assert np.abs(got.points - want).max() == 0.0
+
+
+def test_a_file_that_closes_itself_is_not_left_with_a_repeated_point():
+    head, rows = _rows(NACA0021_SELIG)
+    got = geometry.parse_airfoil("\n".join([head, *rows, rows[0]]))
+    assert "deduped" in got.fixes
+    assert "te_closed" not in got.fixes
+    assert np.hypot(*(got.points[0] - got.points[-1])) > 1e-6
+
+
+def test_a_file_with_no_name_still_parses():
+    _, rows = _rows(NACA0021_SELIG)
+    got = geometry.parse_airfoil("\n".join(rows))
+    assert got.name == ""
+    assert len(got.points) == 35
+
+
+@pytest.mark.parametrize("bad,why", [
+    ("  0.5  nan", "a coordinate that is not a number"),
+    ("  0.5  -", "a coordinate that is not a number"),
+    ("  0.5  0.1  0.2", "three columns"),
+    ("  0.5", "one column"),
+])
+def test_a_broken_line_is_an_error_rather_than_a_dropped_point(bad, why):
+    head, rows = _rows(NACA0021_SELIG)
+    with pytest.raises(ValueError):
+        geometry.parse_airfoil("\n".join([head, *rows[:10], bad, *rows[10:]])), why
+
+
+def test_too_few_points_is_an_error():
+    head, rows = _rows(NACA0021_SELIG)
+    with pytest.raises(ValueError, match="too few"):
+        geometry.parse_airfoil("\n".join([head, *rows[:19]]))
+
+
+def test_an_empty_file_is_an_error():
+    with pytest.raises(ValueError, match="no data"):
+        geometry.parse_airfoil("\n  \n\t\n")
+
+
+def test_a_name_with_nothing_after_it_is_an_error():
+    with pytest.raises(ValueError, match="too few"):
+        geometry.parse_airfoil("NACA 0021\n")
+
+
+def test_a_lednicer_header_that_does_not_add_up_is_an_error():
+    head, rows = _rows(NACA23012_LEDNICER)
+    bad = "\n".join([head, "      31.       31.", *rows[1:-1]])
+    with pytest.raises(ValueError, match="coordinate lines"):
+        geometry.parse_airfoil(bad)
+
+
+def test_a_selig_trailing_edge_is_not_mistaken_for_a_lednicer_header():
+    head, rows = _rows(NACA0021_SELIG)
+    assert rows[0].split()[0] == "1.000000"
+    assert geometry.parse_airfoil("\n".join([head, *rows])).points.shape == (35, 2)
+
+
+@pytest.mark.parametrize("text,want", [
+    ("naca0021", {"kind": "naca4", "code": "0021"}),
+    ("NACA 0021", {"kind": "naca4", "code": "0021"}),
+    ("  naca-0012 ", {"kind": "naca4", "code": "0012"}),
+    ("0021", {"kind": "naca4", "code": "0021"}),
+    ("naca 23012", {"kind": "naca5", "code": "23012"}),
+    ("23012", {"kind": "naca5", "code": "23012"}),
+    ("NACA_23112", {"kind": "naca5", "code": "23112"}),
+    ("", None),
+    ("naca", None),
+    ("n0012", None),
+    ("012", None),
+    ("230120", None),
+    ("0012 0012", None),
+    ("2400", None),      # zero thickness
+    ("26012", None),
+    ("naca 2412 modified", None),
+])
+def test_parse_designation(text, want):
+    assert geometry.parse_designation(text) == want
+
+
+def test_a_parsed_section_rasterises_to_its_own_area():
+    pts = geometry.parse_airfoil(NACA23012_SELIG).points - np.array([0.5, 0.0])
+    body = Body(kind="polygon", x=1.5, y=1.5, d=1.0, points=pts.tolist())
+    exact = geometry.nominal_area(body)
+    assert exact == pytest.approx(0.0822, abs=5e-4)
+
+    err = []
+    for n in (48, 96, 384):
+        h = 3.0 / n
+        axis = (np.arange(n) + 0.5) * h
+        got = geometry.volume_fraction(body, axis, axis, h).sum() * h**2
+        err.append(abs(got - exact) / exact)
+    assert err[0] < 5.0e-3 and err[2] < 1.0e-4, err
+    assert err[0] > 10 * err[2], err
+
+
+NACA5_CODES = ["23012", "23015", "21012", "22012", "24012", "25012",
+               "22112", "23112", "24112", "25112"]
+DESIGNATIONS = ["naca0021", "NACA 23012", " naca-2412 ", "0012", "26012", "n0012", ""]
+
+XCHECK = """
+import {{ readFileSync }} from 'node:fs';
+import {{ naca4, naca5, parseAirfoil, parseDesignation }} from {mod};
+
+const job = JSON.parse(readFileSync(0, 'utf8'));
+const parsed = {{}};
+for (const [k, text] of Object.entries(job.files)) {{
+  try {{
+    const a = parseAirfoil(text);
+    parsed[k] = {{ name: a.name, points: a.points, fixes: a.fixes }};
+  }} catch (e) {{
+    parsed[k] = {{ error: e.message }};
+  }}
+}}
+process.stdout.write(JSON.stringify({{
+  naca4: job.naca4.map((c) => naca4(c, job.n)),
+  naca5: job.naca5.map((c) => naca5(c, job.n)),
+  parsed,
+  designations: job.designations.map((s) => parseDesignation(s)),
+}}));
+"""
+
+
+@pytest.fixture(scope="module")
+def web(tmp_path_factory):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("no node on PATH")
+    root = Path(__file__).resolve().parents[1]
+    tmp = tmp_path_factory.mktemp("xcheck")
+    shim = tmp / "shapes.ts"
+    shim.write_text(
+        (root / "web/src/geometry/shapes.ts").read_text(encoding="utf-8")
+        .replace("'@contract'", f"'{(root / 'contract/contract.ts').as_uri()}'"),
+        encoding="utf-8")
+    driver = tmp / "xcheck.mjs"
+    driver.write_text(XCHECK.format(mod=json.dumps(shim.as_uri())), encoding="utf-8")
+
+    head, rows = _rows(NACA0021_SELIG)
+    job = {
+        "n": 200,
+        "naca4": ["0012", "2412", "0021", "6409"],
+        "naca5": NACA5_CODES,
+        "designations": DESIGNATIONS,
+        "files": {
+            "selig": NACA23012_SELIG,
+            "lednicer": NACA23012_LEDNICER,
+            "reversed": "\n".join([head, *reversed(rows)]),
+            "crlf": "\r\n".join(["", head, *rows, ""]),
+            "nan": "\n".join([head, *rows[:10], "  0.5  nan", *rows[10:]]),
+            "short": "\n".join([head, *rows[:19]]),
+            "miscounted": "\n".join([NACA23012_LEDNICER.splitlines()[0],
+                                     "      31.       31.",
+                                     *NACA23012_LEDNICER.strip().splitlines()[2:-1]]),
+        },
+    }
+    out = subprocess.run([node, str(driver)], input=json.dumps(job),
+                         capture_output=True, text=True, encoding="utf-8")
+    if out.returncode != 0:
+        pytest.fail(f"node driver failed:\n{out.stderr}")
+    return json.loads(out.stdout), job
+
+
+def test_the_two_naca_generators_agree(web):
+    got, job = web
+    for kind in ("naca4", "naca5"):
+        gen = geometry.naca4 if kind == "naca4" else geometry.naca5
+        for code, theirs in zip(job[kind], got[kind]):
+            mine = gen(code, job["n"])
+            assert np.abs(mine - np.asarray(theirs)).max() < 1e-15, code
+
+
+def test_the_two_parsers_agree(web):
+    got, job = web
+    for key, text in job["files"].items():
+        theirs = got["parsed"][key]
+        if "error" in theirs:
+            with pytest.raises(ValueError):
+                geometry.parse_airfoil(text)
+            continue
+        mine = geometry.parse_airfoil(text)
+        assert mine.name == theirs["name"], key
+        assert list(mine.fixes) == theirs["fixes"], key
+        assert np.abs(mine.points - np.asarray(theirs["points"])).max() < 1e-15, key
+
+
+def test_the_two_designation_parsers_agree(web):
+    got, _ = web
+    for text, theirs in zip(DESIGNATIONS, got["designations"]):
+        assert geometry.parse_designation(text) == theirs, text
+
+
+NACA23012_SELIG = """NACA 23012  12%
+  1.000030  0.001260
+  0.997300  0.001700
+  0.989140  0.003020
+  0.975630  0.005180
+  0.956930  0.008120
+  0.933240  0.011760
+  0.904820  0.016020
+  0.871970  0.020790
+  0.835060  0.025970
+  0.794490  0.031450
+  0.750700  0.037120
+  0.704170  0.042850
+  0.655410  0.048540
+  0.604960  0.054050
+  0.553350  0.059240
+  0.501170  0.063970
+  0.448970  0.068110
+  0.397330  0.071500
+  0.346810  0.074020
+  0.297960  0.075540
+  0.251310  0.075970
+  0.207380  0.075240
+  0.166040  0.073200
+  0.127320  0.069150
+  0.092300  0.062650
+  0.062030  0.053820
+  0.037300  0.043240
+  0.018650  0.031760
+  0.006280  0.020300
+  0.000150  0.009560
+  0.000000  0.000000
+  0.005330 -0.007920
+  0.015570 -0.014010
+  0.030290 -0.018700
+  0.049150 -0.022480
+  0.071950 -0.025860
+  0.098680 -0.029220
+  0.129540 -0.032820
+  0.164830 -0.036600
+  0.204830 -0.040160
+  0.248690 -0.042830
+  0.295310 -0.044460
+  0.344180 -0.045100
+  0.394760 -0.044820
+  0.446500 -0.043710
+  0.498830 -0.041880
+  0.551170 -0.039450
+  0.602960 -0.036550
+  0.653600 -0.033270
+  0.702570 -0.029750
+  0.749300 -0.026070
+  0.793300 -0.022350
+  0.834070 -0.018660
+  0.871180 -0.015120
+  0.904200 -0.011800
+  0.932790 -0.008800
+  0.956610 -0.006210
+  0.975430 -0.004100
+  0.989010 -0.002540
+  0.997220 -0.001580
+  0.999970 -0.001260
+"""
+
+NACA23012_LEDNICER = """NACA 23012  12%
+       31.       31.
+
+  0.000000  0.000000
+  0.000150  0.009560
+  0.006280  0.020300
+  0.018650  0.031760
+  0.037300  0.043240
+  0.062030  0.053820
+  0.092300  0.062650
+  0.127320  0.069150
+  0.166040  0.073200
+  0.207380  0.075240
+  0.251310  0.075970
+  0.297960  0.075540
+  0.346810  0.074020
+  0.397330  0.071500
+  0.448970  0.068110
+  0.501170  0.063970
+  0.553350  0.059240
+  0.604960  0.054050
+  0.655410  0.048540
+  0.704170  0.042850
+  0.750700  0.037120
+  0.794490  0.031450
+  0.835060  0.025970
+  0.871970  0.020790
+  0.904820  0.016020
+  0.933240  0.011760
+  0.956930  0.008120
+  0.975630  0.005180
+  0.989140  0.003020
+  0.997300  0.001700
+  1.000030  0.001260
+
+  0.000000  0.000000
+  0.005330 -0.007920
+  0.015570 -0.014010
+  0.030290 -0.018700
+  0.049150 -0.022480
+  0.071950 -0.025860
+  0.098680 -0.029220
+  0.129540 -0.032820
+  0.164830 -0.036600
+  0.204830 -0.040160
+  0.248690 -0.042830
+  0.295310 -0.044460
+  0.344180 -0.045100
+  0.394760 -0.044820
+  0.446500 -0.043710
+  0.498830 -0.041880
+  0.551170 -0.039450
+  0.602960 -0.036550
+  0.653600 -0.033270
+  0.702570 -0.029750
+  0.749300 -0.026070
+  0.793300 -0.022350
+  0.834070 -0.018660
+  0.871180 -0.015120
+  0.904200 -0.011800
+  0.932790 -0.008800
+  0.956610 -0.006210
+  0.975430 -0.004100
+  0.989010 -0.002540
+  0.997220 -0.001580
+  0.999970 -0.001260
+"""
+
+NACA0021_SELIG = """NACA 0021
+  1.000000  0.002210
+  0.950000  0.014120
+  0.900000  0.025340
+  0.800000  0.045910
+  0.700000  0.064120
+  0.600000  0.079860
+  0.500000  0.092650
+  0.400000  0.101560
+  0.300000  0.105040
+  0.250000  0.103970
+  0.200000  0.100400
+  0.150000  0.093540
+  0.100000  0.081950
+  0.075000  0.073500
+  0.050000  0.062210
+  0.025000  0.045760
+  0.012500  0.033150
+  0.000000  0.000000
+  0.012500 -0.033150
+  0.025000 -0.045760
+  0.050000 -0.062210
+  0.075000 -0.073500
+  0.100000 -0.081950
+  0.150000 -0.093540
+  0.200000 -0.100400
+  0.250000 -0.103970
+  0.300000 -0.105040
+  0.400000 -0.101560
+  0.500000 -0.092650
+  0.600000 -0.079860
+  0.700000 -0.064120
+  0.800000 -0.045910
+  0.900000 -0.025340
+  0.950000 -0.014120
+  1.000000 -0.002210
+"""

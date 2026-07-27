@@ -156,10 +156,10 @@ export class FieldRenderer {
     });
   }
 
-  private writeUniform(field: FieldName, cam: Camera, dark: boolean, barPx: number) {
-    const u32 = new Uint32Array(this.words, 0, 4);
-    const f32 = new Float32Array(this.words, 16, 8);
-    u32.set([this.nx, this.ny, FIELD_CODE[field], dark ? 1 : 0]);
+  private writeUniform(field: FieldName, cam: Camera, barPx: number) {
+    const u32 = new Uint32Array(this.words, 0, 3);
+    const f32 = new Float32Array(this.words, 12, 8);
+    u32.set([this.nx, this.ny, FIELD_CODE[field]]);
     f32.set([
       this.h, 1,
       cam.x, cam.y, cam.scale, barPx,
@@ -168,8 +168,8 @@ export class FieldRenderer {
     this.device.queue.writeBuffer(this.uniform, 0, this.words);
   }
 
-  draw(field: FieldName, cam: Camera, dark: boolean, barPx: number) {
-    this.writeUniform(field, cam, dark, barPx);
+  draw(field: FieldName, cam: Camera, barPx: number) {
+    this.writeUniform(field, cam, barPx);
     const enc = this.device.createCommandEncoder();
     enc.clearBuffer(this.acc, 0, 4); // per frame, the rest accumulates
 

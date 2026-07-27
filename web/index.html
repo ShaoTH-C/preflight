@@ -3,28 +3,52 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>wakelab</title>
+    <title>wakelab - 2D flow past a body</title>
   </head>
   <body>
-    <div class="app">
-      <header class="head">
-        <h1>wakelab</h1>
-        <p class="tagline">2D incompressible flow past a body. Every number carries the checks that decide whether it means anything.</p>
-        <div class="verdict" id="verdict" data-status="UNVALIDATED">
-          <span class="chip" data-status="UNVALIDATED">UNVALIDATED</span>
-          <span class="summary">nothing has been solved yet</span>
+    <div class="wrap">
+      <h1>wakelab</h1>
+      <p class="lede">
+        2D incompressible flow past a body, solved in the browser. Every number
+        is reported with the checks that decide whether it means anything.
+      </p>
+
+      <div class="cols">
+        <div class="side" id="controls"></div>
+
+        <div class="main">
+          <canvas id="field"></canvas>
+          <p class="meta" id="legend"></p>
+          <p class="meta" id="status">idle</p>
+
+          <h2>Run</h2>
+          <div id="run"></div>
+
+          <h2>Coefficients</h2>
+          <div id="results"></div>
+
+          <h2>Validity</h2>
+          <p class="meta" id="verdict">nothing has been solved yet</p>
+          <div id="checks"></div>
+          <p class="note">
+            A verdict is the worst status among these, not the largest error.
+            Nothing here ranks the checks by how much each one moves a number;
+            that would take a sensitivity study per error source.
+          </p>
+
+          <h2>Force history</h2>
+          <canvas id="trace"></canvas>
+          <p class="meta" id="trace-caption"></p>
+
+          <h2>Raw output</h2>
+          <pre id="raw"></pre>
+          <p class="meta">
+            <a id="dl-txt" href="#" download="wakelab.txt">download .txt</a>
+            <a id="dl-csv" href="#" download="wakelab.csv">download .csv</a>
+            The .csv is the force history, one row per step.
+          </p>
         </div>
-      </header>
-
-      <aside class="side" id="controls"></aside>
-
-      <main class="stage">
-        <canvas id="field"></canvas>
-        <div class="legend" id="legend"></div>
-        <p class="status" id="status">idle</p>
-      </main>
-
-      <section class="panel" id="panel"></section>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

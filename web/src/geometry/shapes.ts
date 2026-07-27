@@ -12,41 +12,110 @@ function rotate(dx: number, dy: number, angleDeg: number): [number, number] {
   return [c * dx - s * dy, s * dx + c * dy];
 }
 
+function stations(n: number): number[] {
+  const x = new Array<number>(n);
+  for (let k = 0; k < n; k++) x[k] = 0.5 * (1 - Math.cos((Math.PI * k) / (n - 1)));
+  return x;
+}
+
+function thickness(x: number[], t: number): number[] {
+  const yt = x.map((v) => 5 * t * (0.2969 * Math.sqrt(v) - 0.126 * v - 0.3516 * v * v
+    + 0.2843 * v ** 3 - 0.1036 * v ** 4));
+  yt[yt.length - 1] = 0;
+  return yt;
+}
+
+function surfaces(x: number[], yt: number[], yc: number[], dyc: number[]): number[][] {
+  const upper: number[][] = [];
+  const lower: number[][] = [];
+  for (let k = 0; k < x.length; k++) {
+    const th = Math.atan(dyc[k]);
+    upper.push([x[k] - yt[k] * Math.sin(th), yc[k] + yt[k] * Math.cos(th)]);
+    lower.push([x[k] + yt[k] * Math.sin(th), yc[k] - yt[k] * Math.cos(th)]);
+  }
+  return [...upper.reverse(), ...lower.slice(1)];
+}
+
 export function naca4(code: string, n = 200): number[][] {
   if (!/^\d{4}$/.test(code)) throw new Error(`not a 4-digit NACA code: ${code}`);
   const m = Number(code[0]) / 100;
   const p = Number(code[1]) / 10;
   const t = Number(code.slice(2)) / 100;
 
-  const upper: number[][] = [];
-  const lower: number[][] = [];
-  for (let k = 0; k < n; k++) {
-    const beta = (Math.PI * k) / (n - 1);
-    const x = 0.5 * (1 - Math.cos(beta));
-    let yt = 5 * t * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x
-      + 0.2843 * x ** 3 - 0.1036 * x ** 4);
-    if (k === n - 1) yt = 0;
-
-    let yc = 0;
-    let dyc = 0;
-    if (m !== 0 && p !== 0) {
-      if (x < p) {
-        yc = (m / (p * p)) * (2 * p * x - x * x);
-        dyc = ((2 * m) / (p * p)) * (p - x);
+  const x = stations(n);
+  const yt = thickness(x, t);
+  const yc = new Array<number>(n).fill(0);
+  const dyc = new Array<number>(n).fill(0);
+  if (m !== 0 && p !== 0) {
+    for (let k = 0; k < n; k++) {
+      const v = x[k];
+      if (v < p) {
+        yc[k] = (m / (p * p)) * (2 * p * v - v * v);
+        dyc[k] = ((2 * m) / (p * p)) * (p - v);
       } else {
-        yc = (m / (1 - p) ** 2) * (1 - 2 * p + 2 * p * x - x * x);
-        dyc = ((2 * m) / (1 - p) ** 2) * (p - x);
+        yc[k] = (m / (1 - p) ** 2) * (1 - 2 * p + 2 * p * v - v * v);
+        dyc[k] = ((2 * m) / (1 - p) ** 2) * (p - v);
       }
     }
-    const th = Math.atan(dyc);
-    upper.push([x - yt * Math.sin(th), yc + yt * Math.cos(th)]);
-    lower.push([x + yt * Math.sin(th), yc - yt * Math.cos(th)]);
   }
-  return [...upper.reverse(), ...lower.slice(1)];
+  return surfaces(x, yt, yc, dyc);
+}
+
+// NASA TM-4741 p.8
+const MEAN_LINES: Record<string, [number, number, number]> = {
+  210: [0.05, 0.0580, 361.400],
+  220: [0.10, 0.1260, 51.640],
+  230: [0.15, 0.2025, 15.957],
+  240: [0.20, 0.2900, 6.643],
+  250: [0.25, 0.3910, 3.230],
+  221: [0.10, 0.1300, 51.990],
+  231: [0.15, 0.2170, 15.793],
+  241: [0.20, 0.3180, 6.520],
+  251: [0.25, 0.4410, 3.191],
+};
+
+export function naca5(code: string, n = 200): number[][] {
+  if (!/^\d{5}$/.test(code)) throw new Error(`not a 5-digit NACA code: ${code}`);
+  const line = MEAN_LINES[code.slice(0, 3)];
+  if (!line) {
+    throw new Error(`no published mean line ${code.slice(0, 3)}; `
+      + `have ${Object.keys(MEAN_LINES).sort().join(' ')}`);
+  }
+  const [p, r, k1] = line;
+  const t = Number(code.slice(3)) / 100;
+
+  const x = stations(n);
+  const yt = thickness(x, t);
+  const yc = new Array<number>(n);
+  const dyc = new Array<number>(n);
+
+  if (code[2] === '1') {
+    const k = (3 * (r - p) ** 2 - r ** 3) / (1 - r) ** 3;
+    const slope = -k * (1 - r) ** 3 - r ** 3;
+    for (let i = 0; i < n; i++) {
+      const v = x[i];
+      const tail = -k * (1 - r) ** 3 * v - r ** 3 * v + r ** 3;
+      const c = v < r ? 1 : k;
+      yc[i] = (k1 / 6) * (c * (v - r) ** 3 + tail);
+      dyc[i] = (k1 / 6) * (3 * c * (v - r) ** 2 + slope);
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      const v = x[i];
+      yc[i] = (k1 / 6) * (v < r ? v ** 3 - 3 * r * v * v + r * r * (3 - r) * v
+        : r ** 3 * (1 - v));
+      dyc[i] = (k1 / 6) * (v < r ? 3 * v * v - 6 * r * v + r * r * (3 - r) : -(r ** 3));
+    }
+  }
+  return surfaces(x, yt, yc, dyc);
 }
 
 export function contour(body: Body): number[][] | null {
-  if (body.kind === 'naca') return naca4(body.naca ?? '0012').map(([x, y]) => [x - 0.5, y]);
+  if (body.kind === 'naca') {
+    const code = body.naca ?? '0012';
+    const gen = code.length === 5 ? naca5 : naca4;
+    return gen(code).map(([x, y]) => [x - 0.5, y]);
+  }
   if (body.kind === 'polygon') {
     if (!body.points?.length) throw new Error('polygon body needs points');
     return body.points;
@@ -145,4 +214,117 @@ export function axis(n: number, h: number, staggered: boolean): Float64Array {
   const out = new Float64Array(n);
   for (let i = 0; i < n; i++) out[i] = staggered ? i * h : (i + 0.5) * h;
   return out;
+}
+
+export interface Airfoil {
+  name: string;
+  points: number[][];
+  fixes: string[]; // scaled / deduped / reversed / te_closed
+}
+
+// narrower than Number() because python has to read the same files
+const NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+const DESIGNATION = /^\s*(?:naca[\s\-_]*)?(\d{4,5})\s*$/i;
+
+const SAME_POINT = 1e-6;
+
+function pair(line: string): [number, number] | null {
+  const parts = line.split(/\s+/).filter((s) => s.length > 0);
+  if (parts.length !== 2 || !parts.every((v) => NUMBER.test(v))) return null;
+  const x = Number(parts[0]);
+  const y = Number(parts[1]);
+  return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
+}
+
+function coordinates(lines: [number, string][]): number[][] {
+  return lines.map(([lineno, text]) => {
+    const xy = pair(text);
+    if (!xy) throw new Error(`line ${lineno}: not a coordinate pair: ${JSON.stringify(text)}`);
+    return xy;
+  });
+}
+
+function isLednicer(head: [number, number], rest: number): boolean {
+  if (!head.every((v) => Math.abs(v - Math.round(v)) < 1e-6 && v >= 3)) return false;
+  if (Math.round(head[0]) + Math.round(head[1]) !== rest) {
+    throw new Error(`header reads as ${head[0]} + ${head[1]} surface points `
+      + `but the file has ${rest} coordinate lines`);
+  }
+  return true;
+}
+
+export function parseAirfoil(text: string): Airfoil {
+  let lines: [number, string][] = text.split(/\r\n|\n|\r/)
+    .map((ln, i): [number, string] => [i + 1, ln.trim()])
+    .filter(([, ln]) => ln.length > 0);
+  if (lines.length === 0) throw new Error('no data in airfoil file');
+
+  let name = '';
+  if (pair(lines[0][1]) === null) {
+    name = lines[0][1];
+    lines = lines.slice(1);
+  }
+
+  const head = lines.length > 0 ? pair(lines[0][1]) : null;
+  let pts: number[][];
+  if (head !== null && isLednicer(head, lines.length - 1)) {
+    const rows = coordinates(lines.slice(1));
+    const nu = Math.round(head[0]);
+    pts = [...rows.slice(0, nu).reverse(), ...rows.slice(nu)];
+  } else {
+    pts = coordinates(lines);
+  }
+
+  if (pts.length < 20) {
+    throw new Error(`${pts.length} points is too few to resolve a section`);
+  }
+
+  const fixes: string[] = [];
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  for (const [x] of pts) {
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+  }
+  const chord = x1 - x0;
+  if (chord <= 0) throw new Error('all points share one x; this is not an airfoil');
+  if (Math.abs(chord - 1) > SAME_POINT || Math.abs(x0) > SAME_POINT) {
+    pts = pts.map(([x, y]) => [(x - x0) / chord, y / chord]);
+    fixes.push('scaled');
+  }
+
+  const closed = Math.hypot(pts[0][0] - pts[pts.length - 1][0],
+    pts[0][1] - pts[pts.length - 1][1]) <= SAME_POINT;
+  const kept = pts.filter((q, i) => {
+    if (i === pts.length - 1 && closed) return false;
+    return i === 0 || Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) > SAME_POINT;
+  });
+  if (kept.length !== pts.length) {
+    pts = kept;
+    fixes.push('deduped');
+  }
+  if (!closed) fixes.push('te_closed');
+
+  let twiceArea = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const j = (i + 1) % pts.length;
+    twiceArea += pts[i][0] * pts[j][1] - pts[i][1] * pts[j][0];
+  }
+  if (twiceArea < 0) { // naca4 runs anticlockwise
+    pts = pts.slice().reverse();
+    fixes.push('reversed');
+  }
+
+  return { name, points: pts, fixes };
+}
+
+export function parseDesignation(s: string): { kind: 'naca4' | 'naca5'; code: string } | null {
+  const m = DESIGNATION.exec(s);
+  if (!m) return null;
+  const code = m[1];
+  if (code.endsWith('00')) return null;
+  if (code.length === 5) {
+    return MEAN_LINES[code.slice(0, 3)] ? { kind: 'naca5', code } : null;
+  }
+  return { kind: 'naca4', code };
 }

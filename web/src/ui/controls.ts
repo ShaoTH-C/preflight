@@ -118,21 +118,17 @@ interface Row {
 }
 
 function row(host: HTMLElement, label: string, control: HTMLElement): Row {
-  const root = el('div', 'field');
-  const head = el('div', 'field-head');
-  const tag = el('label', undefined, label);
-  const readout = el('span', 'readout');
-  head.append(tag, readout);
-  const note = el('p', 'field-note');
+  const root = el('div', 'ctl');
+  const note = el('p', 'hint');
   note.hidden = true;
-  root.append(head, control, note);
+  root.append(el('label', undefined, label), control, el('span', 'val'), note);
   host.append(root);
-  return { root, readout, note };
+  return { root, readout: root.querySelector('.val')!, note };
 }
 
 function group(host: HTMLElement, title: string): HTMLDivElement {
-  const g = el('div', 'group');
-  g.append(el('h2', undefined, title));
+  const g = el('div');
+  g.append(el('h3', undefined, title));
   host.append(g);
   return g;
 }
@@ -163,16 +159,16 @@ export class Controls {
     this.settings = fromQuery();
     const s = this.settings;
 
-    const run = group(host, 'run');
+    const run = group(host, 'Run');
     const buttons = el('div', 'buttons');
-    this.toggleBtn = el('button', 'primary', 'Start');
+    this.toggleBtn = el('button', undefined, 'Start');
     const resetBtn = el('button', undefined, 'Reset');
     buttons.append(this.toggleBtn, resetBtn);
     run.append(buttons);
     this.toggleBtn.onclick = () => this.onCommand('toggle');
     resetBtn.onclick = () => this.onCommand('reset');
 
-    const flow = group(host, 'flow');
+    const flow = group(host, 'Flow');
     const re = slider(reSlider(RE_MIN), reSlider(RE_MAX), 1, reSlider(s.re));
     const reRow = row(flow, 'Reynolds number', re);
     this.readouts.set('re', reRow.readout);
@@ -182,7 +178,7 @@ export class Controls {
     };
     re.onchange = () => this.commit('rebuild');
 
-    const body = group(host, 'body');
+    const body = group(host, 'Body');
     const shape = el('select');
     for (const [value, label] of [
       ['circle', 'circular cylinder'], ['square', 'square cylinder'], ['naca', 'NACA 4-digit'],
@@ -221,7 +217,7 @@ export class Controls {
     };
     angle.onchange = () => this.commit('rebuild');
 
-    const grid = group(host, 'discretisation');
+    const grid = group(host, 'Grid');
     const cells = slider(4, 32, 2, s.cellsPerD);
     const cellsRow = row(grid, 'cells per diameter', cells);
     this.readouts.set('cellsPerD', cellsRow.readout);
@@ -258,7 +254,7 @@ export class Controls {
     };
     sor.onchange = () => this.commit('restat');
 
-    const stats = group(host, 'output');
+    const stats = group(host, 'Output');
     const tStats = slider(0, 200, 2, s.tStats);
     const tStatsRow = row(stats, 'discard transient until', tStats);
     this.readouts.set('tStats', tStatsRow.readout);
@@ -291,12 +287,10 @@ export class Controls {
 
   setRunning(running: boolean) {
     this.toggleBtn.textContent = running ? 'Pause' : 'Start';
-    this.toggleBtn.classList.toggle('primary', !running);
   }
 
   setDerived(lines: string[]) {
     this.derived.textContent = lines.join('\n');
-    this.derived.style.whiteSpace = 'pre';
   }
 
   private commit(change: Change) {
@@ -320,7 +314,7 @@ export class Controls {
     set('tStats', `t = ${s.tStats}`);
     const starved = s.sorSweeps < SOR_DIVERGES_BELOW;
     this.sweepRow.note.hidden = false;
-    this.sweepRow.note.dataset.bad = starved ? '1' : '0';
+    this.sweepRow.note.classList.toggle('bad', starved);
     this.sweepRow.note.textContent = starved
       ? `below ${SOR_DIVERGES_BELOW} this diverges — measured, not a safety margin`
       : 'the picture barely changes as this drops; the residual behind it does';

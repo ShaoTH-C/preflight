@@ -12,6 +12,8 @@ export interface PanelData {
   maxDiv: number;
   maxCfl: number;
   triggerT: number;
+  refKind: 'frontal' | 'chord';
+  refLength: number;
   keepsImpulsiveStart: boolean;
   keepsTrigger: boolean;
 }
@@ -29,10 +31,22 @@ const NOT_GATING: Record<MetricKey, readonly string[]> = {
 
 const WINDOW_ONLY = ['statistics', 'shedding_peak'];
 
-function fmt(x: number | null | undefined, digits = 3): string {
-  if (x === null || x === undefined || !Number.isFinite(x)) return '—';
-  if (x !== 0 && (Math.abs(x) < 1e-3 || Math.abs(x) >= 1e5)) return x.toExponential(2);
-  return x.toFixed(digits);
+const GATE_LABEL: Record<MetricKey, string> = { cd: 'Cd', cl: 'Cl', st: 'St' };
+
+function num(x: number | null | undefined): string {
+  if (x === null || x === undefined || !Number.isFinite(x)) return '';
+  if (x === 0) return '0';
+  const mag = Math.abs(x);
+  if (mag < 1e-3 || mag >= 1e5) return x.toExponential(3);
+  return x.toPrecision(4).replace(/\.?0+$/, '');
+}
+
+function coef(x: number | null | undefined): string {
+  return x === null || x === undefined || !Number.isFinite(x) ? '' : x.toFixed(4);
+}
+
+function count(x: number): string {
+  return x.toLocaleString('en-US');
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -44,116 +58,107 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-interface Card {
-  root: HTMLDivElement;
-  chip: HTMLSpanElement;
-  label: HTMLSpanElement;
-  value: HTMLDivElement;
-  sub: HTMLDivElement;
-  gate: HTMLDivElement;
+function statusCell(status: Status, why = ''): HTMLTableCellElement {
+  const td = el('td');
+  if (status === 'OK') return td;
+  const text = status === 'INVALID' ? 'invalid'
+    : status === 'MARGINAL' ? 'marginal' : 'not validated';
+  const node = el('span', status === 'INVALID' ? 'err' : undefined, text);
+  td.append(node);
+  if (why) td.append(document.createTextNode(` (${why})`));
+  return td;
 }
 
-interface Row {
-  root: HTMLDivElement;
-  chip: HTMLSpanElement;
-  measured: HTMLSpanElement;
-  threshold: HTMLDivElement;
-  note: HTMLDivElement;
-  ref: HTMLDivElement;
+function table(head: string[], numeric: number[] = []): HTMLTableElement {
+  const t = el('table');
+  const tr = el('tr');
+  for (const [i, h] of head.entries()) {
+    const th = el('th', numeric.includes(i) ? 'num' : undefined, h);
+    tr.append(th);
+  }
+  const head_ = el('thead');
+  head_.append(tr);
+  t.append(head_, el('tbody'));
+  return t;
 }
 
-interface RunItem {
-  value: HTMLSpanElement;
-  chip: HTMLSpanElement;
+function body(t: HTMLTableElement): HTMLTableSectionElement {
+  return t.tBodies[0];
 }
 
-function runItem(host: HTMLElement, key: string, label: string): RunItem {
-  const root = el('div', 'run-item');
-  const value = el('span', 'v');
-  value.dataset.run = key;
-  const chip = el('span', 'chip');
-  root.append(el('span', 'k', label), value, chip);
-  host.append(root);
-  return { value, chip };
+function rowOf(cells: (string | HTMLElement)[], classes: (string | undefined)[] = []) {
+  const tr = el('tr');
+  for (const [i, c] of cells.entries()) {
+    if (c instanceof HTMLTableCellElement) {
+      if (classes[i]) c.className = classes[i]!;
+      tr.append(c);
+      continue;
+    }
+    const td = el('td', classes[i]);
+    if (c instanceof HTMLElement) td.append(c);
+    else td.textContent = c;
+    tr.append(td);
+  }
+  return tr;
 }
 
 export class Panel {
-  private cards = new Map<MetricKey, Card>();
-  private rows = new Map<string, Row>();
-  private run: Record<'div' | 'cfl' | 'window', RunItem>;
-  private runWarning: HTMLParagraphElement;
-  private checkList: HTMLDivElement;
-  private checkCount: HTMLSpanElement;
+  private runTable: HTMLTableElement;
+  private resultTable: HTMLTableElement;
+  private resultNote: HTMLParagraphElement;
+  private checkTable: HTMLTableElement;
+  private verdict: HTMLElement;
   private trace: HTMLCanvasElement;
-  private traceCaption: HTMLParagraphElement;
-  private verdictChip: HTMLSpanElement;
-  private verdictText: HTMLSpanElement;
-  private verdictBox: HTMLElement;
-  private dark = matchMedia('(prefers-color-scheme: dark)');
+  private traceCaption: HTMLElement;
 
-  constructor(host: HTMLElement, verdict: HTMLElement) {
-    this.verdictBox = verdict;
-    this.verdictChip = verdict.querySelector('.chip')!;
-    this.verdictText = verdict.querySelector('.summary')!;
+  constructor(
+    hosts: { run: HTMLElement; results: HTMLElement; checks: HTMLElement; verdict: HTMLElement },
+    trace: HTMLCanvasElement,
+    traceCaption: HTMLElement,
+  ) {
+    this.verdict = hosts.verdict;
+    this.trace = trace;
+    this.traceCaption = traceCaption;
 
-    const bar = el('div', 'runbar');
-    this.run = {
-      div: runItem(bar, 'div', 'max |div u|'),
-      cfl: runItem(bar, 'cfl', 'max CFL'),
-      window: runItem(bar, 'window', 'window'),
-    };
-    this.runWarning = el('p', 'run-warning');
-    bar.append(this.runWarning);
-    host.append(bar);
+    this.runTable = table(['quantity', 'value', 'status'], [1]);
+    hosts.run.append(this.runTable);
 
-    for (const [key, label, unit] of [
-      ['cd', 'Cd', 'drag / (½ρu∞²H)'],
-      ['cl', 'Cl', 'lift / (½ρu∞²H)'],
-      ['st', 'St', 'f·d/u∞'],
-    ] as const) {
-      const root = el('div', 'metric');
-      const head = el('div', 'metric-head');
-      const name = el('span', 'metric-name');
-      const labelNode = el('span', undefined, label);
-      name.append(labelNode, el('em', undefined, ` ${unit}`));
-      const chip = el('span', 'chip');
-      head.append(name, chip);
-      const value = el('div', 'metric-value');
-      const sub = el('div', 'metric-sub');
-      const gate = el('div', 'metric-gate');
-      root.append(head, value, sub, gate);
-      host.append(root);
-      this.cards.set(key, { root, chip, label: labelNode, value, sub, gate });
-    }
+    this.resultTable = table(['quantity', 'value', 'status', 'derived'], [1]);
+    this.resultNote = el('p', 'meta');
+    hosts.results.append(this.resultTable, this.resultNote);
 
-    this.trace = el('canvas', 'trace');
-    this.traceCaption = el('p', 'trace-caption');
-    host.append(this.trace, this.traceCaption);
+    this.checkTable = table(['check', 'measured', 'threshold', 'status', 'gates'], [1]);
+    hosts.checks.append(this.checkTable);
 
-    const head = el('div', 'checks-head');
-    head.append(el('span', undefined, 'validity checks'));
-    this.checkCount = el('span');
-    head.append(this.checkCount);
-    this.checkList = el('div', 'checks');
-    host.append(head, el('p', 'checks-caveat',
-      'A verdict is the worst status among these, not the largest error. Nothing here'
-      + ' ranks the checks by how much each one moves a number; that would take a'
-      + ' sensitivity study per error source.'), this.checkList);
-
-    host.append(el('p', 'footnote',
-      'Separation angle is not computed in the browser path. Recirculation length is,'
-      + ' but it is only defined for a steady wake, so it is not reported here yet.'));
-
-    new ResizeObserver(() => this.sizeTrace()).observe(this.trace);
-    this.dark.addEventListener('change', () => this.sizeTrace());
+    new ResizeObserver(() => this.renderTraceOnly()).observe(trace);
   }
 
+  private last: PanelData | null = null;
+
   render(d: PanelData) {
+    this.last = d;
     this.renderVerdict(d.validity);
+    this.renderRun(d);
+    this.renderResults(d);
     this.renderChecks(d.validity.checks);
-    this.renderRunbar(d);
-    this.renderCards(d);
     this.renderTrace(d);
+  }
+
+  private renderTraceOnly() {
+    if (this.last) this.renderTrace(this.last);
+  }
+
+  private renderVerdict(v: Validity) {
+    const bad = v.checks.filter((c) => c.status !== 'OK');
+    this.verdict.replaceChildren();
+    if (bad.length === 0) {
+      this.verdict.textContent = `All ${v.checks.length} checks pass.`;
+      return;
+    }
+    this.verdict.append(
+      document.createTextNode(`${bad.length} of ${v.checks.length} checks not OK: `),
+      el('span', v.verdict === 'INVALID' ? 'err' : undefined, bad.map((c) => c.id).join(', ')),
+    );
   }
 
   private byId(checks: Check[], ids: string[]): Check | null {
@@ -164,54 +169,46 @@ export class Panel {
     return null;
   }
 
-  private setRun(item: RunItem, value: string, owner: Check | null) {
-    const status: Status = owner ? owner.status : 'UNVALIDATED';
-    item.value.textContent = value;
-    item.chip.dataset.status = status;
-    item.chip.textContent = status;
-    item.chip.title = owner
-      ? `${owner.id}: ${owner.threshold}`
-      : 'no check claimed this number';
-  }
-
-  private renderRunbar(d: PanelData) {
+  private renderRun(d: PanelData) {
     const checks = d.validity.checks;
     const s = d.stats;
+    const residual = this.byId(checks, RESIDUAL_IDS);
+    const cfl = this.byId(checks, ['cfl']);
+    const statistics = this.byId(checks, ['statistics']);
 
-    this.setRun(this.run.div, d.maxDiv.toExponential(2), this.byId(checks, RESIDUAL_IDS));
-    this.setRun(this.run.cfl, d.maxCfl.toFixed(3), this.byId(checks, ['cfl']));
-    this.setRun(
-      this.run.window,
-      s ? `t ${fmt(s.tFrom, 1)} … ${fmt(s.tTo, 1)} · n ${s.n}` : `opens at t = ${fmt(d.tStatsStart, 1)}`,
-      this.byId(checks, ['statistics']),
-    );
-
-    const notes: string[] = [];
+    const warnings: string[] = [];
     if (d.keepsImpulsiveStart) {
-      notes.push('the window still holds the impulsive start, where the pressure solve is'
-        + ' least converged and the force is not yet the flow');
+      warnings.push('window still holds the impulsive start, where the pressure'
+        + ' solve is least converged and the force is not yet the flow');
     }
     if (d.keepsTrigger) {
-      notes.push(`the window opens before the wake trigger stops at t = ${fmt(d.triggerT, 1)},`
-        + ' so the forced perturbation is inside the average');
+      warnings.push(`window opens before the wake trigger stops at t = ${num(d.triggerT)}`);
     }
-    if (s) {
-      notes.push(`Cd excursion ${fmt(s.excursion, 1)}× the window rms`
-        + ` (a clean limit cycle gives ${LIMIT_CYCLE_EXCURSION.toFixed(2)})`);
-    }
-    this.runWarning.textContent = notes.join(' · ');
-    this.runWarning.dataset.warn = d.keepsImpulsiveStart || d.keepsTrigger ? '1' : '0';
-    this.runWarning.hidden = notes.length === 0;
-  }
 
-  private renderVerdict(v: Validity) {
-    const bad = v.checks.filter((c) => c.status !== 'OK');
-    this.verdictBox.dataset.status = v.verdict;
-    this.verdictChip.dataset.status = v.verdict;
-    this.verdictChip.textContent = v.verdict;
-    this.verdictText.textContent = bad.length === 0
-      ? `all ${v.checks.length} checks pass`
-      : `${bad.length} of ${v.checks.length} checks not OK: ${bad.map((c) => c.id).join(', ')}`;
+    const rows = [
+      rowOf(['max |div u|', num(d.maxDiv), statusCell(residual?.status ?? 'UNVALIDATED')],
+        ['name', 'num']),
+      rowOf(['max CFL', num(d.maxCfl), statusCell(cfl?.status ?? 'UNVALIDATED')],
+        ['name', 'num']),
+      rowOf([
+        'averaging window',
+        s ? `t ${num(s.tFrom)} to ${num(s.tTo)}` : `opens at t = ${num(d.tStatsStart)}`,
+        statusCell(statistics?.status ?? 'UNVALIDATED',
+          s && !s.steady ? `${num(s.cycles)} cycles, wants 10` : ''),
+      ], ['name', 'num']),
+      rowOf(['samples in window', s ? count(s.n) : '0', el('td')], ['name', 'num']),
+    ];
+    if (s) {
+      rows.push(rowOf([
+        'Cd excursion',
+        `${num(s.excursion)}x window rms`,
+        el('td', 'dim', `a clean limit cycle gives ${LIMIT_CYCLE_EXCURSION.toFixed(2)}`),
+      ], ['name', 'num']));
+    }
+    for (const w of warnings) {
+      rows.push(rowOf(['', '', el('span', 'err', w)], ['name', 'num']));
+    }
+    body(this.runTable).replaceChildren(...rows);
   }
 
   private gating(key: MetricKey, checks: Check[], windowed: boolean): Check[] {
@@ -220,106 +217,96 @@ export class Panel {
       && (windowed || !WINDOW_ONLY.includes(c.id)));
   }
 
-  private setCard(
-    key: MetricKey, checks: Check[], windowed: boolean,
-    label: string, value: string, empty: boolean, sub: string,
-  ) {
-    const card = this.cards.get(key)!;
-    card.label.textContent = label;
+  private gateStatus(key: MetricKey, checks: Check[], windowed: boolean): Status {
     const gates = this.gating(key, checks, windowed);
-    const status: Status = gates.length === 0 ? 'UNVALIDATED' : worst(gates);
-    card.root.dataset.status = status;
-    card.chip.dataset.status = status;
-    card.chip.textContent = status;
-    card.value.textContent = value;
-    card.value.classList.toggle('empty', empty);
-    card.value.dataset.metric = key;
-    card.sub.textContent = sub;
-
-    if (gates.length === 0) {
-      card.gate.textContent = 'no check claimed this number';
-      return;
-    }
-    const failed = gates.filter((c) => c.status !== 'OK');
-    card.gate.replaceChildren();
-    if (failed.length === 0) {
-      card.gate.append(document.createTextNode(`all ${gates.length} gating checks pass`));
-      return;
-    }
-    card.gate.append(
-      document.createTextNode(`${failed.length} of ${gates.length} gating checks not OK: `),
-      el('b', undefined, failed.map((c) => c.id).join(', ')),
-    );
+    return gates.length === 0 ? 'UNVALIDATED' : worst(gates);
   }
 
-  private renderCards(d: PanelData) {
+  private renderResults(d: PanelData) {
     const checks = d.validity.checks;
     const s = d.stats;
-    const last = d.series.last;
-    const windowNote = `window t = ${fmt(d.tStatsStart, 1)} … ${fmt(d.t, 1)}`;
+    const sym = d.refKind === 'chord' ? 'c' : 'H';
+    const name = d.refKind === 'chord' ? 'chord' : 'frontal height';
 
-    if (s) {
-      this.setCard('cd', checks, true, 'Cd mean', fmt(s.cdMean), false,
-        `rms ${fmt(s.cdRms)} · max ${fmt(s.cdMax)} · now ${fmt(last?.cd)} · ${s.n} samples`);
-      this.setCard('cl', checks, true, 'Cl rms', fmt(s.clRms), false,
-        `mean ${fmt(s.clMean)} · max ${fmt(s.clMax)} · now ${fmt(last?.cl)} · ${windowNote}`);
-      if (s.steady) {
-        this.setCard('st', checks, true, 'St', '—', true,
-          `no shedding: Cl rms ${fmt(s.clRms)} is below the steady threshold`);
-      } else if (!s.enough) {
-        this.setCard('st', checks, true, 'St', '—', true,
-          `${s.n} samples in the window, the spectrum needs 64`);
-      } else {
-        this.setCard('st', checks, true, 'St', fmt(s.st, 4), s.st === null,
-          s.st === null
-            ? 'no resolvable peak in the lift spectrum'
-            : `${fmt(s.cycles, 1)} cycles in window`);
+    const rows: HTMLTableRowElement[] = [];
+    const line = (
+      label: string, value: string, key: MetricKey | null, derived: string, windowed: boolean,
+    ) => {
+      rows.push(rowOf([
+        label,
+        value,
+        key ? statusCell(this.gateStatus(key, checks, windowed)) : el('td'),
+        derived,
+      ], ['name', 'num result', undefined, 'dim']));
+    };
+
+    if (!s) {
+      const open = `window opens at t = ${num(d.tStatsStart)}, now t = ${num(d.t)}`;
+      const latest = d.series.last;
+      line('Cd mean', '', 'cd', open, false);
+      line('Cl mean', '', 'cl', open, false);
+      line('St', '', 'st', open, false);
+      if (latest) {
+        rows.push(rowOf([
+          'latest sample', `Cd ${coef(latest.cd)}   Cl ${coef(latest.cl)}`, el('td'),
+          'single step inside the transient, not an answer',
+        ], ['name', 'num', undefined, 'dim']));
       }
+      body(this.resultTable).replaceChildren(...rows);
+      this.resultNote.textContent =
+        `Coefficients divide by ${sym} = ${num(d.refLength)} d, the ${name}, chosen by body kind.`;
       return;
     }
 
-    const opens = `averaging window opens at t = ${fmt(d.tStatsStart, 1)}, now t = ${fmt(d.t, 1)}`;
-    const sample = (v: number | undefined) =>
-      v === undefined ? opens : `latest sample ${fmt(v)}, still in the transient · ${opens}`;
-    this.setCard('cd', checks, false, 'Cd', '—', true, sample(last?.cd));
-    this.setCard('cl', checks, false, 'Cl', '—', true, sample(last?.cl));
-    this.setCard('st', checks, false, 'St', '—', true, opens);
+    const ld = s.cdMean !== 0 ? s.clMean / s.cdMean : null;
+    line('Cd mean', coef(s.cdMean), 'cd', `Cd x ${sym} = ${coef(s.cdMean * d.refLength)}`, true);
+    line('Cd rms', coef(s.cdRms), 'cd', '', true);
+    line('Cd max', coef(s.cdMax), 'cd', '', true);
+    line('Cl mean', coef(s.clMean), 'cl',
+      ld === null ? '' : `L/D = ${num(ld)}`, true);
+    line('Cl rms', coef(s.clRms), 'cl', '', true);
+    line('Cl max', coef(s.clMax), 'cl', '', true);
+    if (s.steady) {
+      line('St', '', 'st', `no shedding: Cl rms ${coef(s.clRms)} is below the steady threshold`,
+        true);
+    } else if (!s.enough) {
+      line('St', '', 'st', `${count(s.n)} samples in the window, the spectrum needs 64`, true);
+    } else if (s.st === null) {
+      line('St', '', 'st', 'no resolvable peak in the lift spectrum', true);
+    } else {
+      line('St', s.st.toFixed(4), 'st',
+        `shedding period ${num(1 / s.st)} d/u, ${num(s.cycles)} cycles in window`, true);
+    }
+    body(this.resultTable).replaceChildren(...rows);
+
+    const gateNote = (['cd', 'cl', 'st'] as const).map((k) => {
+      const gates = this.gating(k, checks, true);
+      const failed = gates.filter((c) => c.status !== 'OK');
+      return `${GATE_LABEL[k]} ${failed.length}/${gates.length}`;
+    }).join(', ');
+    this.resultNote.textContent =
+      `Coefficients divide by ${sym} = ${num(d.refLength)} d, the ${name}, chosen by body kind.`
+      + ` Gating checks not OK: ${gateNote}. Which ones is in the table below.`;
   }
 
   private renderChecks(checks: Check[]) {
-    const bad = checks.filter((c) => c.status !== 'OK').length;
-    this.checkCount.textContent = `${checks.length - bad}/${checks.length} pass`;
-    for (const c of checks) {
-      let row = this.rows.get(c.id);
-      if (!row) {
-        const root = el('div', 'check');
-        const chip = el('span', 'chip');
-        const id = el('span', 'check-id', c.id);
-        const measured = el('span', 'measured');
-        const threshold = el('div', 'threshold');
-        const note = el('div', 'note');
-        const ref = el('div', 'ref');
-        root.append(chip, id, measured, threshold, note, ref);
-        this.checkList.append(root);
-        row = { root, chip, measured, threshold, note, ref };
-        this.rows.set(c.id, row);
-      }
-      row.root.dataset.status = c.status;
-      row.chip.dataset.status = c.status;
-      row.chip.textContent = c.status;
-      row.measured.textContent = fmt(c.measured);
-      row.measured.dataset.check = c.id;
-      row.threshold.textContent = c.threshold;
-      row.note.textContent = c.note;
-      row.note.hidden = c.note === '';
-      row.ref.textContent = c.ref;
-      row.ref.hidden = c.ref === '';
-      row.ref.classList.toggle('provisional', c.ref.startsWith('PROVISIONAL'));
-    }
-    this.checkList.append(...checks.map((c) => this.rows.get(c.id)!.root));
+    const rows = checks.map((c) => {
+      const gates = (['cd', 'cl', 'st'] as const)
+        .filter((k) => !NOT_GATING[k].includes(c.id))
+        .map((k) => GATE_LABEL[k])
+        .join(' ');
+      return rowOf([
+        c.id,
+        num(c.measured),
+        c.threshold,
+        statusCell(c.status),
+        gates,
+      ], ['name', 'num', undefined, undefined, 'dim']);
+    });
+    body(this.checkTable).replaceChildren(...rows);
   }
 
-  private sizeTrace() {
+  private renderTrace(d: PanelData) {
     const dpr = Math.min(2, devicePixelRatio || 1);
     const w = Math.max(1, Math.round(this.trace.clientWidth * dpr));
     const h = Math.max(1, Math.round(this.trace.clientHeight * dpr));
@@ -327,53 +314,35 @@ export class Panel {
       this.trace.width = w;
       this.trace.height = h;
     }
-  }
-
-  private renderTrace(d: PanelData) {
-    this.sizeTrace();
     const ctx = this.trace.getContext('2d')!;
-    const { width, height } = this.trace;
-    ctx.clearRect(0, 0, width, height);
+    ctx.clearRect(0, 0, w, h);
 
-    const css = getComputedStyle(document.body);
-    const line = css.getPropertyValue('--line').trim();
-    const cdColour = css.getPropertyValue('--cd').trim();
-    const clColour = css.getPropertyValue('--cl').trim();
-    const dim = css.getPropertyValue('--dim').trim();
     const n = d.series.length;
-    const dpr = Math.min(2, devicePixelRatio || 1);
-
-    ctx.strokeStyle = line;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(0.5, 0.5, width - 1, height - 1);
-
     if (n < 2) {
-      this.traceCaption.textContent = 'force history appears once the solve runs';
+      this.traceCaption.textContent = 'Appears once the solve runs.';
       return;
     }
 
     const t0 = d.series.t[0];
     const t1 = d.series.t[n - 1];
-    const sx = (t: number) => ((t - t0) / Math.max(1e-9, t1 - t0)) * width;
+    const sx = (t: number) => ((t - t0) / Math.max(1e-9, t1 - t0)) * w;
 
-    if (d.tStatsStart > t0 && d.tStatsStart < t1) {
-      ctx.fillStyle = line;
-      ctx.globalAlpha = 0.45;
-      ctx.fillRect(sx(d.tStatsStart), 0, width - sx(d.tStatsStart), height);
-      ctx.globalAlpha = 1;
-    }
-
+    // scaled to the averaging window, the first impulse is far larger
     const i0 = d.series.from(d.tStatsStart);
     const scaled = n - i0 >= 8 ? i0 : 0;
-    const traces: [number[], string][] = [[d.series.cd, cdColour], [d.series.cl, clColour]];
-    const bounds: [number, number][] = [];
-    let clipped = false;
+
+    if (scaled > 0) {
+      ctx.fillStyle = '#f0f0f0';
+      ctx.fillRect(sx(d.tStatsStart), 0, w - sx(d.tStatsStart), h);
+    }
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, 0, width, height);
+    ctx.rect(0, 0, w, h);
     ctx.clip();
-    for (const [values, colour] of traces) {
+    const bounds: [number, number][] = [];
+    let clipped = false;
+    for (const [values, colour] of [[d.series.cd, '#333'], [d.series.cl, '#06c']] as const) {
       let lo = Infinity;
       let hi = -Infinity;
       for (let i = scaled; i < n; i++) {
@@ -389,28 +358,23 @@ export class Panel {
       const a = lo - pad;
       const b = hi + pad;
       bounds.push([lo, hi]);
-
       ctx.beginPath();
       for (let i = 0; i < n; i++) {
         if (values[i] < a || values[i] > b) clipped = true;
-        const y = height - ((values[i] - a) / (b - a)) * height;
+        const y = h - ((values[i] - a) / (b - a)) * h;
         if (i === 0) ctx.moveTo(sx(d.series.t[i]), y);
         else ctx.lineTo(sx(d.series.t[i]), y);
       }
       ctx.strokeStyle = colour;
-      ctx.lineWidth = 1.4 * dpr;
+      ctx.lineWidth = dpr;
       ctx.stroke();
     }
     ctx.restore();
 
-    ctx.fillStyle = dim;
-    ctx.font = `${10.5 * dpr}px ui-monospace, monospace`;
-    ctx.textBaseline = 'top';
-    ctx.fillText(`t ${t0.toFixed(1)} … ${t1.toFixed(1)}`, 4 * dpr, 4 * dpr);
-
     this.traceCaption.textContent =
-      `Cd ${fmt(bounds[0][0])}…${fmt(bounds[0][1])} · Cl ${fmt(bounds[1][0])}…${fmt(bounds[1][1])}`
+      `t ${num(t0)} to ${num(t1)}. Cd (dark) ${coef(bounds[0][0])} to ${coef(bounds[0][1])},`
+      + ` Cl (blue) ${coef(bounds[1][0])} to ${coef(bounds[1][1])}`
       + `${scaled > 0 ? ' over the shaded window' : ''}`
-      + `${clipped ? ', earlier samples clip' : ''} · own y-scale per trace`;
+      + `${clipped ? ', earlier samples clip' : ''}. Each trace has its own y scale.`;
   }
 }
