@@ -8,7 +8,7 @@ import math
 from dataclasses import dataclass, field, asdict
 from typing import Any, Literal
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # order matters, the verdict is the max
 STATUS_ORDER = ("OK", "MARGINAL", "UNVALIDATED", "INVALID")

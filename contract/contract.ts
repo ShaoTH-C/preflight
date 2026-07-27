@@ -1,6 +1,6 @@
 // mirror of contracts.py
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export type Status = 'OK' | 'MARGINAL' | 'UNVALIDATED' | 'INVALID';
 
@@ -56,6 +56,23 @@ export interface Numerics {
   trigger_amp: number;
 }
 
+export interface Disk {
+  x: number;
+  y: number;
+  span: number;
+  angle_deg: number;
+  // 2D convention, momentumToTwoD converts
+  ct: number;
+  thickness: number;
+}
+
+// Madsen, Wind Energy Science 8:1853 (2023)
+export function momentumToTwoD(ctM: number): number {
+  if (!(ctM >= 0 && ctM < 1)) throw new Error(`momentum theory needs 0 <= ct < 1, got ${ctM}`);
+  const aM = (1 - Math.sqrt(1 - ctM)) / 2;
+  return ctM / (1 - aM);
+}
+
 export interface CaseSpec {
   name: string;
   kind: 'external' | 'cavity';
@@ -63,8 +80,14 @@ export interface CaseSpec {
   flow: Flow;
   time: Time;
   body?: Body | null;
+  extra?: Body[] | null;
+  disks?: Disk[] | null;
   numerics: Numerics;
   version: number;
+}
+
+export function bodies(spec: CaseSpec): Body[] {
+  return [...(spec.body ? [spec.body] : []), ...(spec.extra ?? [])];
 }
 
 export interface Check {
