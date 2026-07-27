@@ -230,19 +230,22 @@ def _actuator_disc(spec, h):
         status=_band(span, 12.0, 6.0, True),
         measured=float(span),
         threshold=">=12 cells across the shortest disc's span (>=6 marginal)",
-        note="below this the segment is a handful of point forces and where it "
-             "happens to sit inside a cell starts to show. The total thrust does not "
-             "move - the source is scaled to it - so this is entirely about the shape "
-             f"of the loading. The thinnest disc here is {thickness:.2g} cells thick; "
+        note="a segment this short is a handful of point forces, and the induction "
+             "depends on where those points fall inside a cell by roughly 18%/N of "
+             "itself at a span of N cells. The total thrust does not move - the "
+             "source is scaled to it - so this is the shape of the loading and "
+             f"nothing else. The thinnest disc here is {thickness:.2g} cells thick; "
              "under one cell the force spreads over about a cell whatever thickness "
              "was asked for",
-        ref="own study, Re=200 disc at ct=0.4 in a 16x10 d channel: sliding the disc "
-            "through one cell moves the induction by 16% of itself at a span of 4 "
-            "cells, 7.4% at 6 and 2.1% at 8, then stops falling around 1% at 12 and "
-            "16, which is this measurement's floor rather than a plateau. Refining "
-            "the grid at fixed span leaves the induction 5.2 / 1.8 / 0.9 / 0.3% off "
-            "the 32-cell value at 4 / 6 / 8 / 12 cells, but that refines everything "
-            "at once and is the weaker of the two",
+        ref="own study, a ct=0.4 disc at Re=200 in a 16x10 d channel run to steady, "
+            "slid through one cell while watching the induction at it. At a fixed 16 "
+            "cells per d the spread is 4.5 / 2.9 / 2.1 / 1.4 / 1.1 / 0.8% of the "
+            "induction at a span of 4 / 6 / 8 / 12 / 16 / 24 cells, which is 18%/N "
+            "across the whole range: there is no knee to hang a threshold on, so 12 "
+            "is the choice that 1.5% is tolerable and 6 that 3% is not. Refining the "
+            "grid at fixed span instead leaves the induction 5.3 / 1.9 / 0.94 / 0.37% "
+            "off the 32-cell value at 4 / 6 / 8 / 12 cells, but that moves h and the "
+            "span in cells together and its own placement scatter comes out unordered",
     )
 
 
@@ -338,6 +341,7 @@ def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
         return Validity.of(checks)
 
     checks += list(_multi_body(spec))
+    checks += list(_actuator_disc(spec, spec.domain.h))
     checks += list(_section_regime(spec))
     checks += list(_resolution(spec, spec.domain.h))
     checks += list(_domain(spec))

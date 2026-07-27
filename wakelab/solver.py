@@ -9,6 +9,20 @@ from wakelab.poisson import FastPoisson
 VERSION = "0.1.0"
 
 
+def _disk_fraction(disk, x, y, h):
+    # Same linear coverage as geometry.volume_fraction
+    X, Y = np.meshgrid(x, y, indexing="ij")
+    a = np.deg2rad(disk.angle_deg)
+    dx, dy = X - disk.x, Y - disk.y
+    axial = np.cos(a) * dx + np.sin(a) * dy
+    lateral = np.cos(a) * dy - np.sin(a) * dx
+    qx = np.abs(axial) - 0.5 * disk.thickness
+    qy = np.abs(lateral) - 0.5 * disk.span
+    phi = (np.hypot(np.maximum(qx, 0.0), np.maximum(qy, 0.0))
+           + np.minimum(np.maximum(qx, qy), 0.0))
+    return np.clip(0.5 - phi / h, 0.0, 1.0)
+
+
 class Solver:
     def __init__(self, spec: CaseSpec):
         self.spec = spec
@@ -19,6 +33,8 @@ class Solver:
         self.nu = spec.nu
         self.beta = n.blend if n.convection == "blend" else (1.0 if n.convection == "upwind" else 0.0)
         self.cavity = spec.kind == "cavity"
+        if self.cavity and spec.disks:
+            raise ValueError("a cavity has no free stream for ct to be measured against")
 
         self.u = np.zeros((self.nx + 1, self.ny))
         self.v = np.zeros((self.nx, self.ny + 1))
@@ -40,6 +56,7 @@ class Solver:
         xbc = ("neumann", "neumann") if self.cavity else ("neumann", "dirichlet")
         self.poisson = FastPoisson(self.nx, self.ny, self.h, xbc, ("neumann", "neumann"))
 
+        self.disk_fu = self.disk_fv = None
         if self.cavity:
             self.chi_u = self.chi_v = self.chi_c = None
             self.decay_u = self.decay_v = None
@@ -59,6 +76,8 @@ class Solver:
             self.decay_v = np.exp(-self.chi_v * self.dt / n.eta)
             self.h_ref = geometry.reference_length(spec.body)
             self.kick = self._kick_field(xv, yv)
+            if spec.disks:
+                self.disk_fu, self.disk_fv = self._disk_sources(xu, yu, xv, yv)
 
         self.max_cfl = 0.0
         self.max_div = 0.0
@@ -71,6 +90,28 @@ class Solver:
         return self.spec.numerics.trigger_amp * self.spec.flow.u_inf * np.exp(
             -r2 / (0.5 * b.d) ** 2
         )
+
+    def _disk_sources(self, xu, yu, xv, yv):
+        # scale to the exact thrust because the raw fraction over-counts
+        fu = np.zeros((self.nx + 1, self.ny))
+        fv = np.zeros((self.nx, self.ny + 1))
+        for disk in self.spec.disks:
+            a = np.deg2rad(disk.angle_deg)
+            thrust = 0.5 * self.spec.flow.u_inf**2 * disk.ct * disk.span
+            wu = _disk_fraction(disk, xu, yu, self.h)
+            wv = _disk_fraction(disk, xv, yv, self.h)
+            wu[0] = wu[-1] = 0.0  # boundary faces are not stepped
+            wv[:, 0] = wv[:, -1] = 0.0
+            qu, qv = wu.sum() * self.h**2, wv.sum() * self.h**2
+            if qu == 0.0 or qv == 0.0:
+                raise ValueError(
+                    f"disc at ({disk.x:g}, {disk.y:g}) covers no interior cell: its "
+                    f"span and thickness are {disk.span / self.h:.3g} and "
+                    f"{disk.thickness / self.h:.3g} cells"
+                )
+            fu += (thrust * np.cos(a) / qu) * wu
+            fv += (thrust * np.sin(a) / qv) * wv
+        return fu, fv
 
     @property
     def raster_area(self) -> float | None:
@@ -180,6 +221,9 @@ class Solver:
 
         u[1:-1, :] += dt * au
         v[:, 1:-1] += dt * av
+        if self.disk_fu is not None:
+            u += dt * self.disk_fu
+            v += dt * self.disk_fv
 
         fx = fy = 0.0
         if self.cavity:
