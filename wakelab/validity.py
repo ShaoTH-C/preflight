@@ -71,8 +71,8 @@ def _domain(spec):
         threshold=">=10 d behind the body (>=8 marginal)",
         note="a short tail lets the outflow condition reach back into the wake",
         ref="bench/converge.py length study, Re=100 16 cells/d: Cd 1.3830 / 1.3840 / "
-            "1.3839 at 10 / 14 / 22 d, flat past 14 d and within 0.07% at 10 d. "
-            "Steady Re=40 is looser still, 0.03% at 8 d",
+            "1.3839 / 1.3839 at 10 / 14 / 22 / 34 d, identical past 14 d and within "
+            "0.07% at 10 d. Steady Re=40 is looser still, 0.03% at 8 d",
     )
 
 
