@@ -24,3 +24,5 @@ Thumbs.db
 *.local
 .env*.local
 .claude/
+
+web/.npmrc
