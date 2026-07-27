@@ -70,10 +70,13 @@ def run(spec: CaseSpec, *, sample_every: int = 1, cv_pad: float = 2.5,
             s.u, s.h, spec.body.x, spec.body.y, spec.body.d)
         scalars.st = None
 
-    leak = None
+    leak = leak_mean = None
     if spec.kind == "external":
-        deep = s.chi_u > 0.99
-        leak = float(np.abs(s.u[deep]).max()) if deep.any() else None
+        deep = s.chi_u > 0.99  # leaves the interface cells out
+        if deep.any():
+            inside = np.abs(s.u[deep])
+            leak = float(inside.max())
+            leak_mean = float(inside.mean())
 
     v = validity.assess(
         spec,
@@ -81,6 +84,7 @@ def run(spec: CaseSpec, *, sample_every: int = 1, cv_pad: float = 2.5,
         max_div=float(np.max(divs)) if divs else 0.0,
         diffusion_number=s.diffusion_number,
         leak_max=leak,
+        leak_mean=leak_mean,
         area_raster=s.raster_area,
         area_nominal=geometry.nominal_area(spec.body) if spec.kind == "external" else None,
         cycles=stats.get("_cycles", 0.0),
@@ -102,5 +106,6 @@ def run(spec: CaseSpec, *, sample_every: int = 1, cv_pad: float = 2.5,
             "dt": s.dt,
             "cd_cv": cd_cv if cd_cv is not None else float("nan"),
             "steady_rate": float(steady_rate),
+            "leak_mean": leak_mean if leak_mean is not None else float("nan"),
         },
     )

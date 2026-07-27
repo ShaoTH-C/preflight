@@ -205,27 +205,32 @@ def _physics_regime(spec):
     )
 
 
-def _leakage(leak_max, u_inf):
+def _leakage(leak_max, leak_mean, u_inf):
     rel = leak_max / u_inf
+    mean_note = ""
+    if leak_mean is not None:
+        # gated on the max because the Cd bound was measured against it
+        mean_note = f"; mean inside the body is {leak_mean / u_inf:.2e}, the smoother of the two"
     yield Check(
         id="body_leakage",
         status=_band(rel, 0.005, 0.02, False),
         measured=float(rel),
         threshold="<=0.5% of u_inf left inside the body (<=2% marginal), bounding "
                   "the Cd bias at 0.25% and 1%",
-        note="the projection puts back what the penalisation removed; "
-             "numerics.penalty_iters is the knob, eta is not. Cd bias is at most "
-             "half the leak, so this is the one check that converts to an error in "
-             "the answer, as a bound rather than an estimate",
-        ref="bench/ib.py for the leak. The bound from Cd bias against leak over a "
-            "400x range on three grids: the ratio runs 0.08 to 0.50 and falls as "
-            "the leak falls, so 0.5 is an upper bound and not a coefficient",
+        note="the projection puts back what the penalisation removed. Cd bias is at "
+             "most half the leak, so this is the one check that converts to an error "
+             "in the answer, as a bound rather than an estimate. penalty_iters is the "
+             "knob; eta does nothing and a smaller time step helps" + mean_note,
+        ref="bench/ib.py for the leak. The bound from Cd bias against leak on three "
+            "grids over a 400x range: 12 of 12 points fall under 0.5 and the ratio "
+            "drops as the leak drops, so 0.5 bounds it and is not a coefficient. eta "
+            "measured flat from 1e-3 to 1e-8; leak measured proportional to dt",
     )
 
 
 def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
            area_nominal=None, cycles=0.0, peak_fraction=0.0, steady=False,
-           cd_pen=None, cd_cv=None, leak_max=None) -> Validity:
+           cd_pen=None, cd_cv=None, leak_max=None, leak_mean=None) -> Validity:
     checks: list[Check] = []
     checks += list(_numerics(max_cfl, max_div, diffusion_number,
                              spec.flow.u_inf, spec.l_ref))
@@ -238,7 +243,7 @@ def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
     if area_nominal:
         checks += list(_geometry(area_raster, area_nominal))
     if leak_max is not None:
-        checks += list(_leakage(leak_max, spec.flow.u_inf))
+        checks += list(_leakage(leak_max, leak_mean, spec.flow.u_inf))
     checks += list(_statistics(cycles, peak_fraction, steady))
     checks += list(_force_consistency(cd_pen, cd_cv))
     return Validity.of(checks)
