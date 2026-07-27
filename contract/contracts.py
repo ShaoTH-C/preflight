@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field, asdict
 from typing import Any, Literal
 
@@ -79,6 +80,33 @@ class Numerics:
 
 
 @dataclass
+class Disk:
+    """Actuator disc. ct is the 2D value, from_momentum_ct converts the momentum-theory one"""
+
+    x: float
+    y: float
+    span: float
+    angle_deg: float = 0.0  # 0 pushes along +x
+    ct: float = 0.0
+    thickness: float = 0.1
+
+    @staticmethod
+    def momentum_to_2d(ct_m: float) -> float:
+        """ct_m / (1 - a_m), Madsen, Wind Energy Science 8:1853 (2023)"""
+        if not 0.0 <= ct_m < 1.0:
+            raise ValueError(f"momentum theory needs 0 <= ct < 1, got {ct_m}")
+        a_m = (1.0 - math.sqrt(1.0 - ct_m)) / 2.0
+        return ct_m / (1.0 - a_m)
+
+    @classmethod
+    def from_momentum_ct(cls, ct_m: float, **kw) -> "Disk":
+        return cls(ct=cls.momentum_to_2d(ct_m), **kw)
+
+    def force_density(self, u_inf: float) -> float:
+        return 0.5 * u_inf**2 * self.ct / self.thickness
+
+
+@dataclass
 class CaseSpec:
     name: str
     domain: Domain
@@ -87,6 +115,7 @@ class CaseSpec:
     kind: Literal["external", "cavity"] = "external"
     body: Body | None = None
     extra: list[Body] | None = None
+    disks: list[Disk] | None = None
     numerics: Numerics = field(default_factory=Numerics)
     version: int = SCHEMA_VERSION
 
@@ -121,6 +150,7 @@ class CaseSpec:
             domain=Domain(**d["domain"]),
             body=Body(**body) if body else None,
             extra=[Body(**b) for b in extra] if extra else None,
+            disks=[Disk(**k) for k in d["disks"]] if d.get("disks") else None,
             flow=Flow(**d["flow"]),
             time=Time(**d["time"]),
             numerics=Numerics(**d.get("numerics", {})),
