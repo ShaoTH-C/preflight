@@ -182,13 +182,17 @@ class Solver:
             # convective outflow, vortices bounce back otherwise
             u[-1, :] -= dt * self.spec.flow.u_inf * (u[-1, :] - u[-2, :]) / h
 
+            # sum over the passes, the last one alone is about 5% of the pressure
+            total_p = np.zeros_like(self.p)
             for _ in range(self.spec.numerics.penalty_iters):
                 su, sv = u.sum(), v.sum()
                 u *= self.decay_u
                 v *= self.decay_v
                 fx -= (u.sum() - su) * h**2 / dt
                 fy -= (v.sum() - sv) * h**2 / dt
-                self.p, residual = self._project(u, v)
+                p, residual = self._project(u, v)
+                total_p += p
+            self.p = total_p
         self.t += dt
         self.step_count += 1
 
