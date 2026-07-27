@@ -76,6 +76,33 @@ def _mine(payload, key):
     return validity.assess(spec, **args)
 
 
+DECLARED_PY = re.compile(r'id="([a-z_0-9]+)"')
+DECLARED_TS = re.compile(r"id: '([a-z_0-9]+)'")
+
+
+def _declared():
+    py = set(DECLARED_PY.findall(
+        (ROOT / "wakelab/validity.py").read_text(encoding="utf-8")))
+    ts = set(DECLARED_TS.findall(
+        (ROOT / "web/src/validity.ts").read_text(encoding="utf-8")))
+    return {SPLIT.get(i, i) for i in py}, ts
+
+
+def test_both_engines_declare_the_same_checks():
+    py, ts = _declared()
+    assert py - ts == set(), f"python declares these and the browser does not: {py - ts}"
+    assert ts - py == set(), f"the browser declares these and python does not: {ts - py}"
+
+
+def test_every_declared_check_is_reached_by_a_case(web):
+    declared, _ = _declared()
+    reached = {c["id"] for v in web["validity"].values() for c in v["checks"]}
+    reached |= {SPLIT.get(c.id, c.id)
+                for key in web["cases"] for c in _mine(web, key).checks}
+    assert declared - reached == set(), (
+        f"declared but no case reaches them: {declared - reached}")
+
+
 def test_every_check_agrees_field_for_field(web):
     for key in web["cases"]:
         mine = _mine(web, key)

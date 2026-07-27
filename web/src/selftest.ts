@@ -50,6 +50,28 @@ const SPECS: Record<string, CaseSpec> = {
   // just past every one of them
   PAST: external('PAST_re100', 100, { lx: 17.8, ly: 19, nx: 356, ny: 380 },
     { kind: 'circle', x: 7.9, y: 9.5, d: 0.995, angle_deg: 0 }),
+  TAIL: {
+    ...external('TAIL_re200', 200, { lx: 24, ly: 12, nx: 480, ny: 240 },
+      { kind: 'circle', x: 8, y: 6, d: 1.0, angle_deg: 0 }),
+    extra: [{
+      kind: 'naca', x: 12, y: 6, d: 0.5, angle_deg: -2, naca: '0012',
+      points: null, ref: null,
+    }],
+  },
+  DISC: {
+    ...external('DISC_re200', 200, { lx: 24, ly: 12, nx: 480, ny: 240 },
+      { kind: 'circle', x: 8, y: 6, d: 1.0, angle_deg: 0 }),
+    disks: [{ x: 14, y: 6, span: 0.4, angle_deg: 0, ct: 0.85, thickness: 0.0625 }],
+  },
+  SECTION: external('SECTION_re200', 200, { lx: 24, ly: 12, nx: 480, ny: 240 },
+    { kind: 'circle', x: 8, y: 6, d: 1.0, angle_deg: 0 }),
+};
+SPECS.SECTION = {
+  ...SPECS.SECTION,
+  body: {
+    kind: 'naca', x: 8, y: 6, d: 1.0, angle_deg: 4, naca: '2412',
+    points: null, ref: null,
+  },
 };
 
 function ramp(n: number, dt: number): Float64Array {
@@ -172,6 +194,12 @@ const CASES: Record<string, Args> = {
   EDGE_PAST: { spec: 'PAST', max_cfl: 0.51, max_div: 1.01e-2, diffusion_number: 0.1005,
     area_raster: 101.1, area_nominal: 100, leak_max: 0.00505, leak_mean: 0.001,
     cycles: 9.9, peak_fraction: 0.79, cd_pen: 1.0, cd_cv: 1.051 },
+  TAIL: { spec: 'TAIL', max_cfl: 0.4, max_div: 1e-3, diffusion_number: 0.08,
+    cycles: 12.0, peak_fraction: 0.9, cd_pen: 1.3, cd_cv: 1.31 },
+  DISC: { spec: 'DISC', max_cfl: 0.4, max_div: 1e-3, diffusion_number: 0.08,
+    cycles: 12.0, peak_fraction: 0.9, cd_pen: 1.3, cd_cv: 1.31 },
+  SECTION: { spec: 'SECTION', max_cfl: 0.4, max_div: 1e-3, diffusion_number: 0.08,
+    cycles: 12.0, peak_fraction: 0.9, cd_pen: 1.3, cd_cv: 1.31 },
 };
 
 function run(a: Args) {

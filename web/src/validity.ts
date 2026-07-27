@@ -302,6 +302,98 @@ export interface AssessArgs {
   leakMean?: number | null;
 }
 
+// python's %.2g rounds halves to even
+function twoSigFigs(x: number): string {
+  if (!Number.isFinite(x)) return String(x);
+  if (x === 0) return '0';
+  // 9.95 is 9.9499... as a double, scaling it by ten would make it a tie
+  const [mantissa, e10] = x.toExponential(19).split('e');
+  const digits = mantissa.replace('-', '').replace('.', '');
+  let value: number;
+  if (/^50*$/.test(digits.slice(2))) {
+    let two = Number(digits.slice(0, 2));
+    if (two % 2 !== 0) two += 1;
+    value = Math.sign(x) * two * 10 ** (Number(e10) - 1);
+  } else {
+    value = Number(x.toExponential(1));
+  }
+  // 99.5 rounds to 100 and changes form
+  const exp = Math.floor(Math.log10(Math.abs(value)));
+  if (exp < -4 || exp >= 2) {
+    return value.toExponential(1).replace(/\.?0+e/, 'e').replace(/e([+-])(\d)$/, 'e$10$2');
+  }
+  return String(Number(value.toPrecision(2)));
+}
+
+function actuatorDisc(spec: CaseSpec, h: number): Check[] {
+  const disks = spec.disks ?? [];
+  if (disks.length === 0) return [];
+  const span = Math.min(...disks.map((k) => k.span)) / h;
+  const thickness = Math.min(...disks.map((k) => k.thickness)) / h;
+  return [
+    {
+      id: 'actuator_disc',
+      status: 'UNVALIDATED',
+      measured: disks.length,
+      threshold: 'no resolution clears this; the model is the limit, not the grid',
+      note: 'a uniform body force over a segment: no swirl, no blade count, no tip '
+        + 'vortices, nothing that knows a rotor has blades. Plane 2D induction is '
+        + 'not the axisymmetric momentum-theory induction either, which is why ct '
+        + 'here is a 2D coefficient and Disk.momentum_to_2d exists to convert one '
+        + 'to the other. The thrust that goes in is exact; the wake it makes has '
+        + 'not been compared against anything',
+      ref: 'Madsen 2023 WES 8:1853',
+    },
+    {
+      id: 'disc_resolution',
+      status: band(span, 12.0, 6.0, true),
+      measured: span,
+      threshold: ">=12 cells across the shortest disc's span (>=6 marginal)",
+      note: 'a segment this short is a handful of point forces, and the induction '
+        + 'depends on where those points fall inside a cell by roughly 18%/N of '
+        + 'itself at a span of N cells. The total thrust does not move - the '
+        + 'source is scaled to it - so this is the shape of the loading and '
+        + `nothing else. The thinnest disc here is ${twoSigFigs(thickness)} cells thick; `
+        + 'under one cell the force spreads over about a cell whatever thickness '
+        + 'was asked for',
+      ref: 'own study, a ct=0.4 disc at Re=200 in a 16x10 d channel run to steady, '
+        + 'slid through one cell while watching the induction at it. At a fixed 16 '
+        + 'cells per d the spread is 4.5 / 2.9 / 2.1 / 1.4 / 1.1 / 0.8% of the '
+        + 'induction at a span of 4 / 6 / 8 / 12 / 16 / 24 cells, which is 18%/N '
+        + 'across the whole range: there is no knee to hang a threshold on, so 12 '
+        + 'is the choice that 1.5% is tolerable and 6 that 3% is not. Refining the '
+        + 'grid at fixed span instead leaves the induction 5.3 / 1.9 / 0.94 / 0.37% '
+        + 'off the 32-cell value at 4 / 6 / 8 / 12 cells, but that moves h and the '
+        + 'span in cells together and its own placement scatter comes out unordered',
+    },
+  ];
+}
+
+function sectionRegime(spec: CaseSpec): Check[] {
+  const body = spec.body!;
+  if (body.kind !== 'naca' && body.kind !== 'polygon') return [];
+  const poly = contour(body)!;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const [, py] of poly) {
+    lo = Math.min(lo, py);
+    hi = Math.max(hi, py);
+  }
+  const thickness = hi - lo;
+  const ratio = thickness > 0 ? 1 / (Math.sqrt(spec.flow.re) * thickness) : Infinity;
+  return [{
+    id: 'section_regime',
+    status: band(ratio, 0.3, 1.0, false),
+    measured: ratio,
+    threshold: 'boundary layer thinner than 0.3 of the section (1.0 is buried)',
+    note: 'c/sqrt(Re) against the section thickness. Past 1 the layer is thicker '
+      + 'than the aerofoil, there is no trailing-edge Kutta condition, and the '
+      + "numbers are bluff-body forces wearing an aerofoil's units",
+    ref: 'laminar boundary layer scaling; the 0.3 and 1.0 are where the argument '
+      + 'stops and where it inverts, not measured transition points',
+  }];
+}
+
 function multiBody(spec: CaseSpec): Check[] {
   const n = bodies(spec).length;
   if (n <= 1) return [];
@@ -324,11 +416,14 @@ export function assess(a: AssessArgs): Validity {
   checks.push(...physicsRegime(spec));
   if (spec.kind === 'cavity') return { verdict: worst(checks), checks };
 
+  // same order as validity.py, test_crosscheck.py compares by position
+  checks.push(...multiBody(spec));
+  checks.push(...actuatorDisc(spec, cellSize(spec)));
+  checks.push(...sectionRegime(spec));
   checks.push(...resolution(spec, cellSize(spec)));
   checks.push(...domain(spec));
   if (a.areaNominal) checks.push(...geometry(a.areaRaster ?? NaN, a.areaNominal));
   checks.push(...leakage(a.leakMax ?? null, a.leakMean ?? null, spec.flow.u_inf));
-  checks.push(...multiBody(spec));
   checks.push(...statistics(a.cycles ?? 0.0, a.peakFraction ?? 0.0, a.steady ?? false));
   checks.push(...forceConsistency(a.cdPen ?? null, a.cdCv ?? null));
   return { verdict: worst(checks), checks };
