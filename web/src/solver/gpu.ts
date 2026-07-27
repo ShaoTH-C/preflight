@@ -1,6 +1,6 @@
 import type { CaseSpec } from '@contract';
 import { cellSize, nu as specNu } from '@contract';
-import { axis, frontalHeight, volumeFraction } from '../geometry/shapes';
+import { axis, referenceLength, volumeFraction } from '../geometry/shapes';
 import kernels from './kernels.wgsl?raw';
 
 const WG = 64;
@@ -51,7 +51,7 @@ export class GpuSolver {
     this.h = cellSize(spec);
     this.nu = specNu(spec);
     this.dt = spec.time.dt ?? pickDt(spec, this.h, this.nu);
-    this.hRef = frontalHeight(spec.body!);
+    this.hRef = referenceLength(spec.body!);
     this.maxSteps = maxSteps;
 
     this.nU = (this.nx + 1) * this.ny;
@@ -280,6 +280,17 @@ export class GpuSolver {
   coefficients(fx: number, fy: number): [number, number] {
     const q = 0.5 * this.spec.flow.u_inf ** 2 * this.hRef;
     return [fx / q, fy / q];
+  }
+
+  handles() {
+    return {
+      device: this.device,
+      vel: this.buf.vel,
+      pres: this.buf.pres,
+      nU: this.nU,
+      nV: this.nV,
+      nP: this.nP,
+    };
   }
 
   async field(name: 'u' | 'v' | 'p'): Promise<Float32Array> {

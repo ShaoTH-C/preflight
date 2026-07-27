@@ -278,10 +278,12 @@ export class Panel {
       return;
     }
 
-    const pending = `no window yet — ${windowNote}`;
-    this.setCard('cd', checks, false, 'Cd now', fmt(last?.cd), last === null, pending);
-    this.setCard('cl', checks, false, 'Cl now', fmt(last?.cl), last === null, pending);
-    this.setCard('st', checks, false, 'St', '—', true, pending);
+    const opens = `averaging window opens at t = ${fmt(d.tStatsStart, 1)}, now t = ${fmt(d.t, 1)}`;
+    const sample = (v: number | undefined) =>
+      v === undefined ? opens : `latest sample ${fmt(v)}, still in the transient · ${opens}`;
+    this.setCard('cd', checks, false, 'Cd', '—', true, sample(last?.cd));
+    this.setCard('cl', checks, false, 'Cl', '—', true, sample(last?.cl));
+    this.setCard('st', checks, false, 'St', '—', true, opens);
   }
 
   private renderChecks(checks: Check[]) {

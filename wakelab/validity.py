@@ -173,6 +173,30 @@ def _force_consistency(cd_pen, cd_cv):
     )
 
 
+def _section_regime(spec):
+    body = spec.body
+    if body.kind not in ("naca", "polygon"):
+        return
+    from wakelab import geometry
+
+    poly = geometry.contour(body)
+    thickness = float(poly[:, 1].max() - poly[:, 1].min())  # per unit chord
+    delta = 1.0 / np.sqrt(spec.flow.re)
+    ratio = delta / thickness if thickness > 0 else np.inf
+
+    yield Check(
+        id="section_regime",
+        status=_band(ratio, 0.3, 1.0, False),
+        measured=float(ratio),
+        threshold="boundary layer thinner than 0.3 of the section (1.0 is buried)",
+        note="c/sqrt(Re) against the section thickness. Past 1 the layer is thicker "
+             "than the aerofoil, there is no trailing-edge Kutta condition, and the "
+             "numbers are bluff-body forces wearing an aerofoil's units",
+        ref="laminar boundary layer scaling; the 0.3 and 1.0 are where the argument "
+            "stops and where it inverts, not measured transition points",
+    )
+
+
 def _physics_regime(spec):
     re = spec.flow.re
     if spec.kind == "cavity":
@@ -238,6 +262,7 @@ def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
     if spec.kind == "cavity":
         return Validity.of(checks)
 
+    checks += list(_section_regime(spec))
     checks += list(_resolution(spec, spec.domain.h))
     checks += list(_domain(spec))
     if area_nominal:

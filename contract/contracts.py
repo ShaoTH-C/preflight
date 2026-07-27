@@ -38,9 +38,14 @@ class Body:
     x: float
     y: float
     d: float = 1.0  # diameter, side or chord
-    angle_deg: float = 0.0
+    angle_deg: float = 0.0  # positive is nose up
     naca: str | None = None
     points: list[list[float]] | None = None  # closed polygon, unit scale, centered
+    # None picks the chord for naca, the projected height for the rest
+    ref: Literal["frontal", "chord"] | None = None
+
+    def ref_kind(self) -> str:
+        return self.ref or ("chord" if self.kind == "naca" else "frontal")
 
 
 @dataclass

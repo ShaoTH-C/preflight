@@ -4,6 +4,7 @@ import type { CaseSpec } from '@contract';
 import { cellSize } from '@contract';
 import { axis, nominalArea, volumeFraction } from './geometry/shapes';
 import { GpuSolver } from './solver/gpu';
+import type { Chi } from './solver/render';
 import { assess } from './validity';
 import { FieldView } from './ui/canvas';
 import { Controls, SOR_DIVERGES_BELOW, autostart, buildSpec } from './ui/controls';
@@ -12,11 +13,11 @@ import { Series, stats } from './ui/series';
 
 const BATCH = 32;
 
+const STATS_EVERY = 15;
+
 interface Rig {
   solver: GpuSolver;
-  chiC: Float32Array;
-  chiU: Float32Array;
-  chiV: Float32Array;
+  chi: Chi;
   areaRaster: number;
   areaNominal: number;
 }
@@ -39,37 +40,20 @@ let leakMax = 0;
 let stepsPerSecond = 0;
 let failure = '';
 
-function maxAbs(a: Float32Array): number {
-  let m = 0;
-  for (const x of a) {
-    const v = Math.abs(x);
-    if (v > m) m = v;
-  }
-  return m;
-}
-
-function maxAbsInside(a: Float32Array, chi: Float32Array): number {
-  let m = 0;
-  for (let k = 0; k < a.length; k++) {
-    if (chi[k] <= 0.5) continue;
-    const v = Math.abs(a[k]);
-    if (v > m) m = v;
-  }
-  return m;
-}
-
 async function assemble(spec: CaseSpec): Promise<Rig> {
   const { nx, ny } = spec.domain;
   const h = cellSize(spec);
   const body = spec.body!;
-  const chiC = volumeFraction(body, axis(nx, h, false), axis(ny, h, false), h);
+  const centre = volumeFraction(body, axis(nx, h, false), axis(ny, h, false), h);
   let cells = 0;
-  for (const c of chiC) cells += c;
+  for (const c of centre) cells += c;
   return {
     solver: await GpuSolver.create(spec, BATCH),
-    chiC,
-    chiU: volumeFraction(body, axis(nx + 1, h, true), axis(ny, h, false), h),
-    chiV: volumeFraction(body, axis(nx, h, false), axis(ny + 1, h, true), h),
+    chi: {
+      centre,
+      u: volumeFraction(body, axis(nx + 1, h, true), axis(ny, h, false), h),
+      v: volumeFraction(body, axis(nx, h, false), axis(ny + 1, h, true), h),
+    },
     areaRaster: cells * h * h,
     areaNominal: nominalArea(body),
   };
@@ -135,13 +119,18 @@ function refresh() {
   status();
 }
 
-async function paint() {
+function paint() {
   if (!rig) return;
-  const { solver, chiU, chiV } = rig;
-  const [u, v, p] = await Promise.all([solver.field('u'), solver.field('v'), solver.field('p')]);
-  maxCfl = Math.max(maxCfl, (Math.max(maxAbs(u), maxAbs(v)) * solver.dt) / solver.h);
-  leakMax = Math.max(maxAbsInside(u, chiU), maxAbsInside(v, chiV)) / solver.spec.flow.u_inf;
-  view.draw(u, v, p, controls.settings.field);
+  view.draw(controls.settings.field);
+}
+
+async function collectStats() {
+  if (!rig) return;
+  const { solver } = rig;
+  const s = await view.readStats();
+  if (!s) return;
+  maxCfl = Math.max(maxCfl, (s.maxVel * solver.dt) / solver.h);
+  if (solver.steps > 0) leakMax = Math.max(leakMax, s.leak / solver.spec.flow.u_inf);
 }
 
 async function frame() {
@@ -165,7 +154,8 @@ async function frame() {
     }
     maxDiv = Math.max(maxDiv, await active.solver.maxDivergence());
     if (mine !== generation) return;
-    await paint();
+    paint();
+    if (active.solver.steps % (STATS_EVERY * BATCH) < BATCH) await collectStats();
   } catch (e) {
     halt(String(e instanceof Error ? e.message : e));
     return;
@@ -208,7 +198,7 @@ async function rebuild() {
   rig = next;
   next.solver.sorSweeps = controls.settings.sorSweeps;
 
-  view.setSpec(spec, next.chiC);
+  view.setSpec(spec, next.solver.handles(), next.chi);
   controls.setDerived([
     `grid  ${spec.domain.nx} x ${spec.domain.ny} = ${spec.domain.nx * spec.domain.ny} cells`,
     `h     ${cellSize(spec).toExponential(3)} d`,
@@ -217,7 +207,8 @@ async function rebuild() {
     `body  x = ${spec.body!.x} d, ${spec.domain.lx - spec.body!.x} d of wake`,
     `spec  angle_deg = ${spec.body!.angle_deg}`,
   ]);
-  await paint();
+  paint();
+  await collectStats();
   refresh();
 }
 
@@ -240,8 +231,9 @@ controls.onChange = (change) => {
     maxCfl = 0;
     maxDiv = 0;
   }
-  void paint();
+  paint();
   refresh();
+  if (!running) void collectStats().then(refresh);
 };
 
 controls.onCommand = (cmd) => {

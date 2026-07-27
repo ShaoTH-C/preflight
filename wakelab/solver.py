@@ -56,7 +56,7 @@ class Solver:
             self.chi_c = geometry.volume_fraction(spec.body, xv, yu, h) * (not zero)
             self.decay_u = np.exp(-self.chi_u * self.dt / n.eta)
             self.decay_v = np.exp(-self.chi_v * self.dt / n.eta)
-            self.h_ref = geometry.frontal_height(spec.body)
+            self.h_ref = geometry.reference_length(spec.body)
             self.kick = self._kick_field(xv, yv)
 
         self.max_cfl = 0.0

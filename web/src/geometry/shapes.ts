@@ -1,6 +1,7 @@
 // has to agree with wakelab/geometry.py
 
 import type { Body } from '@contract';
+import { refKind } from '@contract';
 
 // a positive angle pitches the nose up
 function rotate(dx: number, dy: number, angleDeg: number): [number, number] {
@@ -117,6 +118,10 @@ export function nominalArea(body: Body): number {
     s += poly[i][0] * poly[j][1] - poly[i][1] * poly[j][0];
   }
   return (Math.abs(s) / 2) * body.d * body.d;
+}
+
+export function referenceLength(body: Body): number {
+  return refKind(body) === 'chord' ? body.d : frontalHeight(body);
 }
 
 export function frontalHeight(body: Body): number {

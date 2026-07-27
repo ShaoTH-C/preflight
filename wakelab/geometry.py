@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import re
+from typing import NamedTuple
+
 import numpy as np
 
 from contract.contracts import Body
@@ -14,6 +17,28 @@ def _rotate(dx, dy, angle_deg: float):
     return c * dx - s * dy, s * dx + c * dy
 
 
+def _stations(n: int) -> np.ndarray:
+    beta = np.linspace(0.0, np.pi, n)
+    return 0.5 * (1.0 - np.cos(beta))
+
+
+def _thickness(x: np.ndarray, t: float) -> np.ndarray:
+    yt = 5 * t * (0.2969 * np.sqrt(x) - 0.1260 * x - 0.3516 * x**2
+                  + 0.2843 * x**3 - 0.1036 * x**4)
+    yt[-1] = 0.0  # close the trailing edge
+    return yt
+
+
+def _surfaces(x, yt, yc, dyc) -> np.ndarray:
+    th = np.arctan(dyc)
+    xu, yu = x - yt * np.sin(th), yc + yt * np.cos(th)
+    xl, yl = x + yt * np.sin(th), yc - yt * np.cos(th)
+    return np.concatenate([
+        np.stack([xu[::-1], yu[::-1]], axis=1),
+        np.stack([xl[1:], yl[1:]], axis=1),
+    ])
+
+
 def naca4(code: str, n: int = 200) -> np.ndarray:
     if len(code) != 4 or not code.isdigit():
         raise ValueError(f"not a 4-digit NACA code: {code!r}")
@@ -21,12 +46,8 @@ def naca4(code: str, n: int = 200) -> np.ndarray:
     p = int(code[1]) / 10.0
     t = int(code[2:]) / 100.0
 
-    beta = np.linspace(0.0, np.pi, n)
-    x = 0.5 * (1.0 - np.cos(beta))
-
-    yt = 5 * t * (0.2969 * np.sqrt(x) - 0.1260 * x - 0.3516 * x**2
-                  + 0.2843 * x**3 - 0.1036 * x**4)
-    yt[-1] = 0.0  # close the trailing edge
+    x = _stations(n)
+    yt = _thickness(x, t)
 
     if m == 0.0 or p == 0.0:
         yc = np.zeros_like(x)
@@ -37,14 +58,50 @@ def naca4(code: str, n: int = 200) -> np.ndarray:
         dyc = np.where(x < p, 2 * m / p**2 * (p - x),
                        2 * m / (1 - p) ** 2 * (p - x))
 
-    th = np.arctan(dyc)
-    xu, yu = x - yt * np.sin(th), yc + yt * np.cos(th)
-    xl, yl = x + yt * np.sin(th), yc - yt * np.cos(th)
+    return _surfaces(x, yt, yc, dyc)
 
-    return np.concatenate([
-        np.stack([xu[::-1], yu[::-1]], axis=1),
-        np.stack([xl[1:], yl[1:]], axis=1),
-    ])
+
+# (max-camber station, r, k1) by first three digits, NASA TM-4741 p.8
+_MEAN_LINES = {
+    "210": (0.05, 0.0580, 361.400),
+    "220": (0.10, 0.1260, 51.640),
+    "230": (0.15, 0.2025, 15.957),
+    "240": (0.20, 0.2900, 6.643),
+    "250": (0.25, 0.3910, 3.230),
+    "221": (0.10, 0.1300, 51.990),
+    "231": (0.15, 0.2170, 15.793),
+    "241": (0.20, 0.3180, 6.520),
+    "251": (0.25, 0.4410, 3.191),
+}
+
+
+def naca5(code: str, n: int = 200) -> np.ndarray:
+    if len(code) != 5 or not code.isdigit():
+        raise ValueError(f"not a 5-digit NACA code: {code!r}")
+    line = _MEAN_LINES.get(code[:3])
+    if line is None:
+        raise ValueError(f"no published mean line {code[:3]}; "
+                         f"have {' '.join(sorted(_MEAN_LINES))}")
+    p, r, k1 = line
+    t = int(code[3:]) / 100.0
+
+    x = _stations(n)
+    yt = _thickness(x, t)
+    fore = x < r
+
+    if code[2] == "1":
+        k = (3 * (r - p) ** 2 - r**3) / (1 - r) ** 3
+        tail = -k * (1 - r) ** 3 * x - r**3 * x + r**3
+        yc = np.where(fore, (x - r) ** 3 + tail, k * (x - r) ** 3 + tail)
+        slope = -k * (1 - r) ** 3 - r**3
+        dyc = np.where(fore, 3 * (x - r) ** 2 + slope,
+                       3 * k * (x - r) ** 2 + slope)
+    else:
+        yc = np.where(fore, x**3 - 3 * r * x**2 + r**2 * (3 - r) * x,
+                      r**3 * (1 - x))
+        dyc = np.where(fore, 3 * x**2 - 6 * r * x + r**2 * (3 - r), -r**3)
+
+    return _surfaces(x, yt, yc * (k1 / 6), dyc * (k1 / 6))
 
 
 def _polygon_sdf(px, py, poly):
@@ -73,7 +130,9 @@ def _polygon_sdf(px, py, poly):
 
 def contour(body: Body) -> np.ndarray | None:
     if body.kind == "naca":
-        return naca4(body.naca or "0012") - np.array([0.5, 0.0])
+        code = body.naca or "0012"
+        gen = naca5 if len(code) == 5 else naca4
+        return gen(code) - np.array([0.5, 0.0])
     if body.kind == "polygon":
         if not body.points:
             raise ValueError("polygon body needs points")
@@ -116,6 +175,10 @@ def nominal_area(body: Body) -> float:
     return float(shoelace * body.d**2)
 
 
+def reference_length(body: Body) -> float:
+    return body.d if body.ref_kind() == "chord" else frontal_height(body)
+
+
 def frontal_height(body: Body) -> float:
     if body.kind == "circle":
         return body.d
@@ -125,3 +188,108 @@ def frontal_height(body: Body) -> float:
     poly = contour(body)
     _, wy = _rotate(poly[:, 0], poly[:, 1], -body.angle_deg)
     return float(wy.max() - wy.min()) * body.d
+
+
+class Airfoil(NamedTuple):
+    name: str
+    points: np.ndarray
+    fixes: tuple[str, ...]  # scaled / deduped / reversed / te_closed
+
+
+# narrower than float(), which takes "nan", "inf" and "1_0"
+_NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+_DESIGNATION = re.compile(r"\s*(?:naca[\s\-_]*)?(\d{4,5})\s*", re.IGNORECASE)
+
+_SAME_POINT = 1e-6
+
+
+def _pair(line: str) -> tuple[float, float] | None:
+    parts = line.split()
+    if len(parts) != 2 or not all(_NUMBER.fullmatch(v) for v in parts):
+        return None
+    x, y = float(parts[0]), float(parts[1])
+    return (x, y) if np.isfinite(x) and np.isfinite(y) else None
+
+
+def _coordinates(lines: list[tuple[int, str]]) -> list[tuple[float, float]]:
+    out = []
+    for lineno, text in lines:
+        xy = _pair(text)
+        if xy is None:
+            raise ValueError(f"line {lineno}: not a coordinate pair: {text!r}")
+        out.append(xy)
+    return out
+
+
+def _is_lednicer(head: tuple[float, float], rest: int) -> bool:
+    # Lednicer files start with two point counts
+    if not all(abs(v - round(v)) < 1e-6 and v >= 3 for v in head):
+        return False
+    if round(head[0]) + round(head[1]) != rest:
+        raise ValueError(f"header reads as {head[0]:g} + {head[1]:g} surface points "
+                         f"but the file has {rest} coordinate lines")
+    return True
+
+
+def parse_airfoil(text: str) -> Airfoil:
+    lines = [(i + 1, ln.strip()) for i, ln in enumerate(text.splitlines())]
+    lines = [(i, ln) for i, ln in lines if ln]
+    if not lines:
+        raise ValueError("no data in airfoil file")
+
+    name = ""
+    if _pair(lines[0][1]) is None:
+        name, lines = lines[0][1], lines[1:]
+
+    head = _pair(lines[0][1]) if lines else None
+    if head is not None and _is_lednicer(head, len(lines) - 1):
+        rows = _coordinates(lines[1:])
+        nu = round(head[0])
+        rows = rows[:nu][::-1] + rows[nu:]  # both surfaces run nose to tail
+    else:
+        rows = _coordinates(lines)
+
+    pts = np.asarray(rows, dtype=float)
+    fixes = []
+
+    x0 = pts[:, 0].min()
+    chord = pts[:, 0].max() - x0
+    if chord <= 0.0:
+        raise ValueError("all points share one x; this is not an airfoil")
+    if abs(chord - 1.0) > _SAME_POINT or abs(x0) > _SAME_POINT:
+        pts = np.column_stack([(pts[:, 0] - x0) / chord, pts[:, 1] / chord])
+        fixes.append("scaled")
+
+    keep = np.ones(len(pts), dtype=bool)
+    keep[1:] = np.hypot(*(pts[1:] - pts[:-1]).T) > _SAME_POINT
+    closed = np.hypot(*(pts[0] - pts[-1])) <= _SAME_POINT
+    if closed:
+        keep[-1] = False
+    if not keep.all():
+        pts = pts[keep]
+        fixes.append("deduped")
+    if not closed:
+        fixes.append("te_closed")
+
+    if len(pts) < 20:
+        raise ValueError(f"{len(pts)} points is too few to resolve a section")
+
+    twice_area = np.dot(pts[:, 0], np.roll(pts[:, 1], -1)) \
+        - np.dot(pts[:, 1], np.roll(pts[:, 0], -1))
+    if twice_area < 0.0:  # naca4 runs anticlockwise
+        pts = pts[::-1]
+        fixes.append("reversed")
+
+    return Airfoil(name, pts, tuple(fixes))
+
+
+def parse_designation(s: str) -> dict[str, str] | None:
+    m = _DESIGNATION.fullmatch(s)
+    if m is None:
+        return None
+    code = m.group(1)
+    if code.endswith("00"):
+        return None  # zero thickness
+    if len(code) == 5:
+        return {"kind": "naca5", "code": code} if code[:3] in _MEAN_LINES else None
+    return {"kind": "naca4", "code": code}

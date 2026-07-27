@@ -51,7 +51,7 @@ export function buildSpec(s: Settings): CaseSpec {
       x: Math.round(s.lx * UPSTREAM_FRACTION),
       y: s.ly / 2,
       d: 1,
-      angle_deg: s.shape === 'circle' ? 0 : -s.angleDeg,
+      angle_deg: s.shape === 'circle' ? 0 : s.angleDeg,
       naca: s.shape === 'naca' ? s.naca : null,
       points: null,
     },

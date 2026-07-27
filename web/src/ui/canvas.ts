@@ -1,307 +1,187 @@
-import type { Body, CaseSpec } from '@contract';
+import type { CaseSpec } from '@contract';
 import { cellSize } from '@contract';
-import { contour } from '../geometry/shapes';
+import type { Camera, Chi, SolverHandles, Stats } from '../solver/render';
+import { FieldRenderer } from '../solver/render';
 import type { FieldName } from './controls';
 
-type Stop = [number, number, number, number];
+const BAR_MIN_PX = 70;
+const BAR_MAX_PX = 220;
+const NICE_LENGTHS = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100];
 
-const DIVERGING: Record<'light' | 'dark', Stop[]> = {
-  light: [
-    [-1, 26, 71, 148], [-0.45, 106, 158, 220], [0, 247, 247, 249],
-    [0.45, 226, 128, 88], [1, 152, 26, 22],
-  ],
-  dark: [
-    [-1, 96, 168, 255], [-0.45, 42, 92, 156], [0, 17, 20, 26],
-    [0.45, 152, 72, 42], [1, 255, 138, 88],
-  ],
+const UNIT: Record<FieldName, string> = {
+  vorticity: 'u∞/d', speed: 'u∞', pressure: 'u∞²',
 };
 
-const SEQUENTIAL: Record<'light' | 'dark', Stop[]> = {
-  light: [
-    [0, 250, 250, 252], [0.3, 152, 194, 232], [0.62, 46, 104, 178], [1, 16, 28, 66],
-  ],
-  dark: [
-    [0, 12, 15, 20], [0.3, 26, 82, 108], [0.62, 52, 158, 142], [1, 198, 214, 152],
-  ],
-};
-
-const BODY_FILL: Record<'light' | 'dark', [number, number, number]> = {
-  light: [58, 64, 74],
-  dark: [126, 136, 150],
-};
-
-const OUTLINE = { light: '#0f1216', dark: '#dfe4ec' };
-
-function ramp(stops: Stop[], t: number): [number, number, number] {
-  if (t <= stops[0][0]) return [stops[0][1], stops[0][2], stops[0][3]];
-  for (let i = 1; i < stops.length; i++) {
-    if (t <= stops[i][0]) {
-      const a = stops[i - 1];
-      const b = stops[i];
-      const f = (t - a[0]) / (b[0] - a[0]);
-      return [
-        a[1] + f * (b[1] - a[1]),
-        a[2] + f * (b[2] - a[2]),
-        a[3] + f * (b[3] - a[3]),
-      ];
-    }
-  }
-  const last = stops[stops.length - 1];
-  return [last[1], last[2], last[3]];
+function span(text: string, cls?: string) {
+  const s = document.createElement('span');
+  if (cls) s.className = cls;
+  s.textContent = text;
+  return s;
 }
-
-function gradientCss(stops: Stop[], lo: number, hi: number): string {
-  const parts = stops.map((s) => {
-    const pct = (((s[0] - lo) / (hi - lo)) * 100).toFixed(1);
-    return `rgb(${s[1]} ${s[2]} ${s[3]}) ${pct}%`;
-  });
-  return `linear-gradient(90deg, ${parts.join(', ')})`;
-}
-
-function outlinePoints(body: Body): [number, number][] {
-  const local: number[][] = contour(body)
-    ?? (body.kind === 'circle'
-      ? Array.from({ length: 72 }, (_, k) => {
-        const a = (2 * Math.PI * k) / 72;
-        return [0.5 * Math.cos(a), 0.5 * Math.sin(a)];
-      })
-      : [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]);
-
-  const a = (body.angle_deg * Math.PI) / 180;
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  return local.map(([px, py]) => [
-    body.x + body.d * (c * px - s * py),
-    body.y + body.d * (s * px + c * py),
-  ]);
-}
-
-interface Rect { x: number; y: number; w: number; h: number }
 
 export class FieldView {
-  private ctx: CanvasRenderingContext2D;
-  private off = document.createElement('canvas');
-  private offCtx: CanvasRenderingContext2D;
-  private image: ImageData | null = null;
-  private cell = new Float32Array(0);
-  private chi = new Float32Array(0);
+  private renderer: FieldRenderer | null = null;
   private spec: CaseSpec | null = null;
-  private ranges = new Map<FieldName, number>();
+  private cam: Camera = { x: 0, y: 0, scale: 1 };
+  private fitScale = 1;
   private dark = matchMedia('(prefers-color-scheme: dark)');
+  private field: FieldName = 'vorticity';
+  private range = 0;
+  private dragging: { px: number; py: number } | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private legend: HTMLElement) {
-    this.ctx = canvas.getContext('2d')!;
-    this.offCtx = this.off.getContext('2d', { willReadFrequently: true })!;
     new ResizeObserver(() => this.resize()).observe(canvas);
-    this.dark.addEventListener('change', () => this.repaint());
+    this.dark.addEventListener('change', () => this.draw(this.field));
+    this.bindInput();
     this.resize();
   }
 
-  private theme(): 'light' | 'dark' {
-    return this.dark.matches ? 'dark' : 'light';
+  private dpr() {
+    return Math.min(2, devicePixelRatio || 1);
   }
 
   private resize() {
-    const dpr = Math.min(2, devicePixelRatio || 1);
+    const dpr = this.dpr();
     const w = Math.max(1, Math.round(this.canvas.clientWidth * dpr));
     const h = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
     if (this.canvas.width === w && this.canvas.height === h) return;
+    const wasFitted = this.spec !== null && Math.abs(this.cam.scale - this.fitScale) < 1e-9;
     this.canvas.width = w;
     this.canvas.height = h;
-    this.repaint();
+    if (this.spec) {
+      this.computeFit();
+      if (wasFitted) this.reset();
+    }
+    this.draw(this.field);
   }
 
-  setSpec(spec: CaseSpec, chiCentre: Float32Array) {
-    const { nx, ny } = spec.domain;
+  private computeFit() {
+    const dom = this.spec!.domain;
+    this.fitScale = Math.min(this.canvas.width / dom.lx, this.canvas.height / dom.ly);
+  }
+
+  reset() {
+    if (!this.spec) return;
+    const dom = this.spec.domain;
+    this.computeFit();
+    this.cam = {
+      scale: this.fitScale,
+      x: -(this.canvas.width / this.fitScale - dom.lx) / 2,
+      y: -(this.canvas.height / this.fitScale - dom.ly) / 2,
+    };
+  }
+
+  private at(clientX: number, clientY: number) {
+    const rect = this.canvas.getBoundingClientRect();
+    const px = (clientX - rect.left) * this.dpr();
+    const py = (clientY - rect.top) * this.dpr();
+    return {
+      px,
+      py,
+      wx: this.cam.x + px / this.cam.scale,
+      wy: this.cam.y + (this.canvas.height - py) / this.cam.scale,
+    };
+  }
+
+  private bindInput() {
+    this.canvas.addEventListener('wheel', (e) => {
+      if (!this.spec) return;
+      e.preventDefault();
+      const { px, py, wx, wy } = this.at(e.clientX, e.clientY);
+      const factor = Math.exp(-e.deltaY * 0.0015);
+      const next = Math.min(this.fitScale * 400,
+        Math.max(this.fitScale * 0.25, this.cam.scale * factor));
+      // keep the point under the cursor in place
+      this.cam = {
+        scale: next,
+        x: wx - px / next,
+        y: wy - (this.canvas.height - py) / next,
+      };
+      this.draw(this.field);
+    }, { passive: false });
+
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (!this.spec) return;
+      this.canvas.setPointerCapture(e.pointerId);
+      this.dragging = { px: e.clientX, py: e.clientY };
+      this.canvas.style.cursor = 'grabbing';
+    });
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (!this.dragging) return;
+      const dpr = this.dpr();
+      this.cam.x -= ((e.clientX - this.dragging.px) * dpr) / this.cam.scale;
+      this.cam.y += ((e.clientY - this.dragging.py) * dpr) / this.cam.scale;
+      this.dragging = { px: e.clientX, py: e.clientY };
+      this.draw(this.field);
+    });
+    const release = (e: PointerEvent) => {
+      if (!this.dragging) return;
+      this.dragging = null;
+      this.canvas.style.cursor = '';
+      if (this.canvas.hasPointerCapture(e.pointerId)) {
+        this.canvas.releasePointerCapture(e.pointerId);
+      }
+    };
+    this.canvas.addEventListener('pointerup', release);
+    this.canvas.addEventListener('pointercancel', release);
+    this.canvas.addEventListener('dblclick', () => {
+      this.reset();
+      this.draw(this.field);
+    });
+  }
+
+  setSpec(spec: CaseSpec, handles: SolverHandles, chi: Chi) {
+    this.renderer?.destroy();
     this.spec = spec;
-    this.chi = chiCentre;
-    this.cell = new Float32Array(nx * ny);
-    this.off.width = nx;
-    this.off.height = ny;
-    this.image = this.offCtx.createImageData(nx, ny);
-    this.ranges.clear();
-    this.clear();
+    this.range = 0;
+    this.renderer = new FieldRenderer(this.canvas, handles, spec, chi);
+    this.reset();
   }
 
   clear() {
-    const { width, height } = this.canvas;
-    this.ctx.clearRect(0, 0, width, height);
-    if (this.spec) this.strokeBody();
+    this.renderer?.destroy();
+    this.renderer = null;
+    this.spec = null;
   }
 
-  private repaint() {
-    if (this.image) this.blit();
-    else this.clear();
-  }
-
-  private viewport(): Rect {
-    const { width, height } = this.canvas;
-    const dom = this.spec!.domain;
-    const aspect = dom.lx / dom.ly;
-    let w = width;
-    let h = width / aspect;
-    if (h > height) {
-      h = height;
-      w = height * aspect;
+  private bar(): { px: number; label: string } {
+    for (const d of NICE_LENGTHS) {
+      const px = d * this.cam.scale;
+      if (px >= BAR_MIN_PX && px <= BAR_MAX_PX) return { px, label: `${d} d` };
     }
-    return { x: (width - w) / 2, y: (height - h) / 2, w, h };
+    return { px: 0, label: '' };
   }
 
-  draw(u: Float32Array, v: Float32Array, p: Float32Array, field: FieldName) {
-    if (!this.spec || !this.image) return;
-    const { nx, ny } = this.spec.domain;
-    const h = cellSize(this.spec);
-    const out = this.cell;
+  draw(field: FieldName) {
+    this.field = field;
+    if (!this.renderer || !this.spec) return;
+    const bar = this.bar();
+    this.renderer.draw(field, this.cam, this.dark.matches, bar.px);
+    this.paintLegend(field, bar.label);
+  }
 
-    if (field === 'pressure') {
-      out.set(p.subarray(0, nx * ny));
-    } else if (field === 'speed') {
-      for (let i = 0; i < nx; i++) {
-        for (let j = 0; j < ny; j++) {
-          const uc = 0.5 * (u[i * ny + j] + u[(i + 1) * ny + j]);
-          const vc = 0.5 * (v[i * (ny + 1) + j] + v[i * (ny + 1) + j + 1]);
-          out[i * ny + j] = Math.hypot(uc, vc);
-        }
-      }
-    } else {
-      for (let i = 0; i < nx; i++) {
-        for (let j = 0; j < ny; j++) {
-          let sum = 0;
-          for (let ci = i; ci <= i + 1; ci++) {
-            for (let cj = j; cj <= j + 1; cj++) {
-              if (ci === 0 || ci === nx || cj === 0 || cj === ny) continue;
-              sum += (v[ci * (ny + 1) + cj] - v[(ci - 1) * (ny + 1) + cj]) / h
-                - (u[ci * ny + cj] - u[ci * ny + cj - 1]) / h;
-            }
-          }
-          out[i * ny + j] = sum / 4;
-        }
-      }
-    }
+  async readStats(): Promise<Stats | null> {
+    const s = (await this.renderer?.readStats()) ?? null;
+    if (s) this.range = s.range;
+    return s;
+  }
 
+  private paintLegend(field: FieldName, barLabel: string) {
     const signed = field !== 'speed';
-    const range = this.range(field, out, signed);
-    const stops = (signed ? DIVERGING : SEQUENTIAL)[this.theme()];
-    const solid = BODY_FILL[this.theme()];
-    const px = this.image.data;
+    const r = this.range;
+    const digits = r < 0.1 ? 4 : r < 10 ? 3 : 2;
+    const cellsPerPx = this.dpr() / (this.cam.scale * cellSize(this.spec!));
+    const density = cellsPerPx >= 1
+      ? `${cellsPerPx.toFixed(1)} cells/px`
+      : `${(1 / cellsPerPx).toFixed(1)} px/cell`;
 
-    for (let j = 0; j < ny; j++) {
-      const rowBase = (ny - 1 - j) * nx * 4;
-      for (let i = 0; i < nx; i++) {
-        const k = rowBase + i * 4;
-        if (this.chi[i * ny + j] > 0.5) {
-          px[k] = solid[0];
-          px[k + 1] = solid[1];
-          px[k + 2] = solid[2];
-          px[k + 3] = 255;
-          continue;
-        }
-        const value = out[i * ny + j];
-        const t = signed
-          ? Math.max(-1, Math.min(1, value / range))
-          : Math.max(0, Math.min(1, value / range));
-        const [r, g, b] = ramp(stops, t);
-        px[k] = r;
-        px[k + 1] = g;
-        px[k + 2] = b;
-        px[k + 3] = 255;
-      }
-    }
-
-    this.blit();
-    this.paintLegend(field, stops, range, signed);
-  }
-
-  private range(field: FieldName, out: Float32Array, signed: boolean): number {
-    const stride = Math.max(1, Math.floor(out.length / 4000));
-    const sample: number[] = [];
-    for (let k = 0; k < out.length; k += stride) {
-      if (this.chi[k] > 0.5) continue;
-      sample.push(signed ? Math.abs(out[k]) : out[k]);
-    }
-    if (sample.length === 0) return 1;
-    sample.sort((a, b) => a - b);
-    const p = sample[Math.min(sample.length - 1, Math.floor(sample.length * 0.995))];
-    const target = Math.max(p, 1e-6);
-    const prev = this.ranges.get(field);
-    const next = prev === undefined ? target : prev * 0.85 + target * 0.15;
-    this.ranges.set(field, next);
-    return next;
-  }
-
-  private blit() {
-    if (!this.image || !this.spec) return;
-    this.offCtx.putImageData(this.image, 0, 0);
-    const { width, height } = this.canvas;
-    const r = this.viewport();
-    this.ctx.clearRect(0, 0, width, height);
-    this.ctx.imageSmoothingEnabled = true;
-    this.ctx.imageSmoothingQuality = 'high';
-    this.ctx.drawImage(this.off, r.x, r.y, r.w, r.h);
-    this.strokeBody();
-    this.scaleBar();
-  }
-
-  private strokeBody() {
-    const spec = this.spec;
-    if (!spec?.body) return;
-    const r = this.viewport();
-    const dom = spec.domain;
-    const sx = (x: number) => r.x + (x / dom.lx) * r.w;
-    const sy = (y: number) => r.y + (1 - y / dom.ly) * r.h;
-
-    const pts = outlinePoints(spec.body);
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(sx(pts[0][0]), sy(pts[0][1]));
-    for (const [x, y] of pts.slice(1)) ctx.lineTo(sx(x), sy(y));
-    ctx.closePath();
-    ctx.lineWidth = Math.max(1, devicePixelRatio || 1);
-    ctx.strokeStyle = OUTLINE[this.theme()];
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  private scaleBar() {
-    const spec = this.spec!;
-    const r = this.viewport();
-    const len = (5 / spec.domain.lx) * r.w;
-    const ctx = this.ctx;
-    const pad = 10 * Math.min(2, devicePixelRatio || 1);
-    const y = r.y + r.h - pad;
-    ctx.save();
-    ctx.strokeStyle = OUTLINE[this.theme()];
-    ctx.fillStyle = OUTLINE[this.theme()];
-    ctx.globalAlpha = 0.65;
-    ctx.lineWidth = Math.max(1, devicePixelRatio || 1);
-    ctx.beginPath();
-    ctx.moveTo(r.x + pad, y);
-    ctx.lineTo(r.x + pad + len, y);
-    ctx.stroke();
-    ctx.font = `${11 * Math.min(2, devicePixelRatio || 1)}px ui-monospace, monospace`;
-    ctx.textBaseline = 'bottom';
-    ctx.fillText('5 d', r.x + pad, y - 3);
-    ctx.restore();
-  }
-
-  private paintLegend(field: FieldName, stops: Stop[], range: number, signed: boolean) {
-    const unit = { vorticity: 'u∞/d', speed: 'u∞', pressure: 'u∞²' }[field];
-    const lo = signed ? -range : 0;
-    const digits = range < 0.1 ? 4 : range < 10 ? 3 : 2;
-    this.legend.replaceChildren();
-    const name = document.createElement('span');
-    name.className = 'name';
-    name.textContent = field;
-    const low = document.createElement('span');
-    low.textContent = lo.toFixed(digits);
-    const bar = document.createElement('span');
-    bar.className = 'bar';
-    bar.style.background = gradientCss(stops, signed ? -1 : 0, 1);
-    const high = document.createElement('span');
-    high.textContent = `+${range.toFixed(digits)}`;
-    const suffix = document.createElement('span');
-    suffix.textContent = unit;
-    this.legend.append(name, low, bar, high, suffix);
+    this.legend.replaceChildren(
+      span(field, 'name'),
+      span(r > 0 ? `${signed ? '-' + r.toFixed(digits) : '0'} … +${r.toFixed(digits)}` : '—'),
+      span(UNIT[field]),
+      span(`zoom ${(this.cam.scale / this.fitScale).toFixed(2)}x`),
+      span(density),
+      span(barLabel ? `bar ${barLabel}` : ''),
+    );
   }
 }

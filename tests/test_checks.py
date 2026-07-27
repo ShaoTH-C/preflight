@@ -21,6 +21,28 @@ def test_the_expected_checks_are_all_reachable():
     }, ids
 
 
+def test_an_aerofoil_has_no_reynolds_number_where_everything_passes():
+    from contract.contracts import Body, CaseSpec, Domain, Flow, Time
+    from wakelab import validity
+
+    def verdicts(re):
+        spec = CaseSpec(
+            name="foil", kind="external",
+            domain=Domain(lx=20.0, ly=12.0, nx=320, ny=192),
+            body=Body(kind="naca", x=6.0, y=6.0, d=1.0, naca="0012"),
+            flow=Flow(re=re, u_inf=1.0),
+            time=Time(t_end=1.0, t_stats_start=0.0),
+        )
+        v = validity.assess(spec, max_cfl=0.4, max_div=1e-12, diffusion_number=0.08)
+        got = {c.id: c.status for c in v.checks}
+        return got["section_regime"], got["physics_regime"]
+
+    assert verdicts(60) == ("INVALID", "OK")
+    assert verdicts(5000) == ("OK", "UNVALIDATED")
+    for re in (60, 150, 500, 1000, 5000):
+        assert verdicts(re) != ("OK", "OK"), f"Re={re} should not clear both"
+
+
 @pytest.mark.parametrize("c", CHECKS, ids=lambda c: c.id)
 def test_a_check_carries_its_threshold_and_source(c):
     assert c.threshold.strip(), f"{c.id} compares against nothing"

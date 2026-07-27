@@ -59,6 +59,21 @@ def test_the_rasterised_body_agrees_with_the_contour():
     assert nose > tail, f"upstream half should sit higher: {nose:.4f} vs {tail:.4f}"
 
 
+def test_reference_length_follows_the_body_kind():
+    foil = Body(kind="naca", x=0, y=0, d=1.0, naca="0012")
+    assert geometry.reference_length(foil) == pytest.approx(1.0)
+    assert geometry.frontal_height(foil) < 0.13
+
+    cyl = Body(kind="circle", x=0, y=0, d=1.0)
+    assert geometry.reference_length(cyl) == pytest.approx(1.0)
+
+    sq = Body(kind="square", x=0, y=0, d=1.0, angle_deg=45.0)
+    assert geometry.reference_length(sq) == pytest.approx(np.sqrt(2.0))
+
+    forced = Body(kind="naca", x=0, y=0, d=1.0, naca="0012", ref="frontal")
+    assert geometry.reference_length(forced) == geometry.frontal_height(forced)
+
+
 def test_rotated_square_frontal_height():
     body = Body(kind="square", x=0, y=0, d=1.0, angle_deg=45.0)
     assert geometry.frontal_height(body) == pytest.approx(np.sqrt(2.0), rel=1e-12)

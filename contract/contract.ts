@@ -20,9 +20,14 @@ export interface Body {
   x: number;
   y: number;
   d: number;
-  angle_deg: number;
+  angle_deg: number; // positive is nose up
   naca?: string | null;
   points?: number[][] | null;
+  ref?: 'frontal' | 'chord' | null;
+}
+
+export function refKind(body: Body): 'frontal' | 'chord' {
+  return body.ref ?? (body.kind === 'naca' ? 'chord' : 'frontal');
 }
 
 export interface Flow {
