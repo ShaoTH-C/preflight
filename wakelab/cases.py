@@ -20,7 +20,7 @@ def run(spec: CaseSpec, *, sample_every: int = 1, cv_pad: float = 2.5,
         try:
             box = ControlVolume.around(spec.body.x, spec.body.y, spec.body.d,
                                        s.h, s.nx, s.ny, cv_pad)
-            cv = ControlVolume(s.nx, s.ny, s.h, s.nu, box)
+            cv = ControlVolume(s.nx, s.ny, s.h, s.nu, box, s.disk_fu, s.disk_fv)
         except ValueError:
             cv = None  # no room for the box, force_consistency reports that
 

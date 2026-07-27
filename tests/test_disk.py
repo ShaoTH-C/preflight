@@ -140,6 +140,45 @@ def test_a_case_with_no_discs_is_untouched():
     assert np.abs(s.v).max() < 1e-10
 
 
+def test_the_box_counts_the_thrust_it_contains_and_no_more():
+    from wakelab.forces import ControlVolume
+
+    for dx, want in ((1.5, thrust(Disk(x=0, y=0, span=1.0, ct=0.45))), (6.0, 0.0)):
+        s = Solver(case([Disk(x=4.0 + dx, y=3.0, span=1.0, ct=0.45)], lx=14.0))
+        box = ControlVolume.around(4.0, 3.0, 1.0, s.h, s.nx, s.ny, 2.5)
+        cv = ControlVolume(s.nx, s.ny, s.h, s.nu, box, s.disk_fu, s.disk_fv)
+        assert cv.disk[0] == pytest.approx(want, abs=EXACT)
+        assert cv.disk[1] == pytest.approx(0.0, abs=EXACT)
+
+
+def test_the_two_force_routes_agree_wherever_the_disc_sits():
+    from wakelab import cases
+
+    got = {}
+    for where, x in (("inside", 8.0), ("outside", 12.0)):
+        spec = CaseSpec(
+            name="cyl+disc", kind="external",
+            domain=Domain(lx=15.0, ly=8.0, nx=90, ny=48),
+            body=Body(kind="circle", x=6.0, y=4.0, d=1.0),
+            flow=Flow(re=40.0, u_inf=1.0),
+            time=Time(t_end=12.0, t_stats_start=7.0),
+            numerics=Numerics(penalty_iters=2),
+            disks=[Disk(x=x, y=4.0, span=1.0, ct=0.3)],
+        )
+        r = cases.run(spec)
+        check = {c.id: c for c in r.validity.checks}["force_consistency"]
+        got[where] = (r.scalars.cd_mean, r.perf["cd_cv"], check)
+
+    for where, (cd_pen, cd_cv, check) in got.items():
+        assert check.status == "OK", f"{where}: {check.measured:.3f}"
+        assert abs(cd_cv - cd_pen) / cd_pen < 0.01, where
+
+    pen_gap = got["inside"][0] - got["outside"][0]
+    cv_gap = got["inside"][1] - got["outside"][1]
+    assert cv_gap == pytest.approx(pen_gap, abs=0.01), "the two routes must move together"
+    assert pen_gap > 0.02, "the disc has to actually change the drag, or this proves nothing"
+
+
 def checks(spec):
     from wakelab import validity
 

@@ -1,3 +1,6 @@
+# F = -[ d/dt int_V u dV + oint u(u.n) dS + oint p n dS - oint (tau.n) dS ]
+#     + int_V f_disc dV
+
 from __future__ import annotations
 
 
@@ -10,13 +13,22 @@ def cell_v(v):
 
 
 class ControlVolume:
-    def __init__(self, nx: int, ny: int, h: float, nu: float, box: tuple[int, int, int, int]):
+    def __init__(self, nx: int, ny: int, h: float, nu: float, box: tuple[int, int, int, int],
+                 disk_fu=None, disk_fv=None):
         i1, i2, j1, j2 = box
         if not (1 <= i1 < i2 <= nx - 1 and 1 <= j1 < j2 <= ny - 1):
             raise ValueError(f"control volume {box} touches the domain boundary")
         self.i1, self.i2, self.j1, self.j2 = box
         self.h, self.nu = h, nu
         self._prev = None
+        self.disk = self._disk_inside(disk_fu, disk_fv)
+
+    def _disk_inside(self, fu, fv):
+        if fu is None:
+            return 0.0, 0.0
+        is_, js = slice(self.i1, self.i2), slice(self.j1, self.j2)
+        return (float(cell_u(fu)[is_, js].sum()) * self.h**2,
+                float(cell_v(fv)[is_, js].sum()) * self.h**2)
 
     @staticmethod
     def around(body_x: float, body_y: float, d: float, h: float,
@@ -88,6 +100,6 @@ class ControlVolume:
         visc_x += nu * ((dudy_t + dvdx_t) - (dudy_b + dvdx_b)).sum() * h
         visc_y += nu * 2.0 * (dvdy_t - dvdy_b).sum() * h
 
-        fx = -(dudt + flux_x + pres_x - visc_x)
-        fy = -(dvdt + flux_y + pres_y - visc_y)
+        fx = -(dudt + flux_x + pres_x - visc_x) + self.disk[0]
+        fy = -(dvdt + flux_y + pres_y - visc_y) + self.disk[1]
         return fx, fy
