@@ -211,14 +211,15 @@ def _leakage(leak_max, u_inf):
         id="body_leakage",
         status=_band(rel, 0.005, 0.02, False),
         measured=float(rel),
-        threshold="<=0.5% of u_inf left inside the body (<=2% marginal), which is "
-                  "about 0.2% and 0.8% of Cd",
+        threshold="<=0.5% of u_inf left inside the body (<=2% marginal), bounding "
+                  "the Cd bias at 0.25% and 1%",
         note="the projection puts back what the penalisation removed; "
-             "numerics.penalty_iters is the knob, eta is not. Cd bias runs at "
-             "0.4x the leak, so this is the one check that converts to an error "
-             "in the answer",
-        ref="bench/ib.py for the leak; the 0.4 factor from Cd bias against leak "
-            "over a 400x range of leak (ratio 0.34 to 0.43)",
+             "numerics.penalty_iters is the knob, eta is not. Cd bias is at most "
+             "half the leak, so this is the one check that converts to an error in "
+             "the answer, as a bound rather than an estimate",
+        ref="bench/ib.py for the leak. The bound from Cd bias against leak over a "
+            "400x range on three grids: the ratio runs 0.08 to 0.50 and falls as "
+            "the leak falls, so 0.5 is an upper bound and not a coefficient",
     )
 
 
