@@ -57,6 +57,7 @@ let running = false;
 let maxCfl: number | null = null;
 let maxDiv: number | null = null;
 let leakMax: number | null = null;
+let leakMean: number | null = null;
 let stepsPerSecond = 0;
 let failure = '';
 
@@ -197,6 +198,7 @@ function refresh() {
       cdPen: summary?.cdMean ?? series.last?.cd ?? null,
       cdCv: null,
       leakMax: solver.steps > 0 ? leakMax : null,
+      leakMean: solver.steps > 0 ? leakMean : null,
     }),
     stats: summary,
     series,
@@ -230,7 +232,10 @@ async function collectStats() {
   if (!s) return;
   maxCfl = Math.max(maxCfl ?? 0, (s.maxVel * solver.dt) / solver.h);
   // before the first step the body is full of free stream
-  if (solver.steps > 0) leakMax = Math.max(leakMax ?? 0, s.leak / solver.spec.flow.u_inf);
+  if (solver.steps > 0) {
+    leakMax = Math.max(leakMax ?? 0, s.leak / solver.spec.flow.u_inf);
+    leakMean = s.leakMean / solver.spec.flow.u_inf;
+  }
 }
 
 async function frame() {
@@ -284,6 +289,7 @@ async function rebuild() {
   maxCfl = null;
   maxDiv = null;
   leakMax = null;
+  leakMean = null;
   stepsPerSecond = 0;
   rig = null;
   status();

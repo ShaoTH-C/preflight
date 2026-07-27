@@ -35,6 +35,7 @@ export interface Stats {
   range: number;
   maxVel: number;
   leak: number;
+  leakMean: number;
 }
 
 export class FieldRenderer {
@@ -45,6 +46,7 @@ export class FieldRenderer {
   private acc: GPUBuffer;
   private settled: GPUBuffer;
   private staging: GPUBuffer;
+  private partial: GPUBuffer;
   private computeBind: GPUBindGroup;
   private renderBind: GPUBindGroup;
   private reduce: GPUComputePipeline;
@@ -95,6 +97,9 @@ export class FieldRenderer {
     this.staging = device.createBuffer({
       size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
+    this.partial = device.createBuffer({
+      size: this.groups * 8, usage: GPUBufferUsage.STORAGE,
+    });
 
     const uniform = { type: 'uniform' as const };
     const ro = { type: 'read-only-storage' as const };
@@ -110,6 +115,7 @@ export class FieldRenderer {
         { binding: 3, visibility: COMPUTE, buffer: ro },
         { binding: 4, visibility: COMPUTE, buffer: rw },
         { binding: 5, visibility: COMPUTE, buffer: rw },
+        { binding: 7, visibility: COMPUTE, buffer: rw },
       ],
     });
     const renderLayout = device.createBindGroupLayout({
@@ -132,7 +138,8 @@ export class FieldRenderer {
       layout: computeLayout,
       entries: [...shared,
         { binding: 4, resource: { buffer: this.acc } },
-        { binding: 5, resource: { buffer: this.settled } }],
+        { binding: 5, resource: { buffer: this.settled } },
+        { binding: 7, resource: { buffer: this.partial } }],
     });
     this.renderBind = device.createBindGroup({
       layout: renderLayout,
@@ -206,14 +213,16 @@ export class FieldRenderer {
       await this.staging.mapAsync(GPUMapMode.READ);
       const out = new Float32Array(this.staging.getMappedRange()).slice();
       this.staging.unmap();
-      return { range: out[0], maxVel: out[1], leak: out[2] };
+      return { range: out[0], maxVel: out[1], leak: out[2], leakMean: out[3] };
     } finally {
       this.reading = false;
     }
   }
 
   destroy() {
-    for (const b of [this.uniform, this.chi, this.acc, this.settled, this.staging]) b.destroy();
+    for (const b of [this.uniform, this.chi, this.acc, this.settled, this.staging, this.partial]) {
+      b.destroy();
+    }
     this.ctx.unconfigure();
   }
 }

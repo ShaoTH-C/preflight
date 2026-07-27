@@ -255,7 +255,12 @@ function physicsRegime(spec: CaseSpec): Check[] {
   }];
 }
 
-function leakage(leakMax: number | null, uInf: number): Check[] {
+function leakage(leakMax: number | null, leakMean: number | null, uInf: number): Check[] {
+  let meanNote = '';
+  if (leakMean !== null) {
+    meanNote = `; mean inside the body is ${(leakMean / uInf).toExponential(2)}`
+      + ', the smoother of the two';
+  }
   const rel = leakMax === null ? null : leakMax / uInf;
   return [{
     id: 'body_leakage',
@@ -268,7 +273,7 @@ function leakage(leakMax: number | null, uInf: number): Check[] {
       : 'the projection puts back what the penalisation removed. Cd bias is at '
         + 'most half the leak, so this is the one check that converts to an error in '
         + 'the answer, as a bound rather than an estimate. penalty_iters is the knob; '
-        + 'eta does nothing and a smaller time step helps',
+        + 'eta does nothing and a smaller time step helps' + meanNote,
     ref: 'bench/ib.py for the leak. The bound from Cd bias against leak on three '
       + 'grids over a 400x range: 12 of 12 points fall under 0.5 and the ratio '
       + 'drops as the leak drops, so 0.5 bounds it and is not a coefficient. eta '
@@ -289,6 +294,7 @@ export interface AssessArgs {
   cdPen?: number | null;
   cdCv?: number | null;
   leakMax?: number | null;
+  leakMean?: number | null;
 }
 
 function multiBody(spec: CaseSpec): Check[] {
@@ -316,7 +322,7 @@ export function assess(a: AssessArgs): Validity {
   checks.push(...resolution(spec, cellSize(spec)));
   checks.push(...domain(spec));
   if (a.areaNominal) checks.push(...geometry(a.areaRaster ?? NaN, a.areaNominal));
-  checks.push(...leakage(a.leakMax ?? null, spec.flow.u_inf));
+  checks.push(...leakage(a.leakMax ?? null, a.leakMean ?? null, spec.flow.u_inf));
   checks.push(...multiBody(spec));
   checks.push(...statistics(a.cycles ?? 0.0, a.peakFraction ?? 0.0, a.steady ?? false));
   checks.push(...forceConsistency(a.cdPen ?? null, a.cdCv ?? null));

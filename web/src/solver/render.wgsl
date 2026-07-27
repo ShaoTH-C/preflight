@@ -20,6 +20,8 @@ struct View {
 @group(0) @binding(4) var<storage, read_write> acc: array<atomic<u32>, 3>;
 @group(0) @binding(5) var<storage, read_write> settled: array<f32, 4>;
 @group(0) @binding(6) var<storage, read> range: array<f32, 4>;
+// (sum, count) per workgroup
+@group(0) @binding(7) var<storage, read_write> partial: array<vec2f>;
 
 fn nU() -> u32 { return (V.nx + 1u) * V.ny; }
 
@@ -158,6 +160,10 @@ var<workgroup> wField: atomic<u32>;
 var<workgroup> wVel: atomic<u32>;
 var<workgroup> wLeak: atomic<u32>;
 
+// WGSL has no float atomicAdd, so each workgroup keeps its own sum
+var<workgroup> wSum: array<f32, 64>;
+var<workgroup> wCount: array<f32, 64>;
+
 // Non-negative floats order like their bits, so an integer max works
 @compute @workgroup_size(64)
 fn reduce(@builtin(global_invocation_id) g: vec3u, @builtin(local_invocation_index) li: u32) {
@@ -166,6 +172,10 @@ fn reduce(@builtin(global_invocation_id) g: vec3u, @builtin(local_invocation_ind
     atomicStore(&wVel, 0u);
     atomicStore(&wLeak, 0u);
   }
+  workgroupBarrier();
+
+  wSum[li] = 0.0;
+  wCount[li] = 0.0;
   workgroupBarrier();
 
   let k = g.x;
@@ -181,12 +191,20 @@ fn reduce(@builtin(global_invocation_id) g: vec3u, @builtin(local_invocation_ind
   if (k < nu) {
     let a = abs(vel[k]);
     atomicMax(&wVel, bitcast<u32>(a));
-    if (chi[nP + k] > 0.5) { atomicMax(&wLeak, bitcast<u32>(a)); }
+    if (chi[nP + k] > 0.5) {
+      atomicMax(&wLeak, bitcast<u32>(a));
+      wSum[li] = wSum[li] + a;
+      wCount[li] = wCount[li] + 1.0;
+    }
   }
   if (k < nv) {
     let a = abs(vel[nu + k]);
     atomicMax(&wVel, bitcast<u32>(a));
-    if (chi[nP + nu + k] > 0.5) { atomicMax(&wLeak, bitcast<u32>(a)); }
+    if (chi[nP + nu + k] > 0.5) {
+      atomicMax(&wLeak, bitcast<u32>(a));
+      wSum[li] = wSum[li] + a;
+      wCount[li] = wCount[li] + 1.0;
+    }
   }
 
   workgroupBarrier();
@@ -194,6 +212,13 @@ fn reduce(@builtin(global_invocation_id) g: vec3u, @builtin(local_invocation_ind
     atomicMax(&acc[0], atomicLoad(&wField));
     atomicMax(&acc[1], atomicLoad(&wVel));
     atomicMax(&acc[2], atomicLoad(&wLeak));
+    var s = 0.0;
+    var c = 0.0;
+    for (var t = 0u; t < 64u; t++) {
+      s = s + wSum[t];
+      c = c + wCount[t];
+    }
+    partial[g.x / 64u] = vec2f(s, c);
   }
 }
 
@@ -206,4 +231,12 @@ fn settle() {
   settled[0] = max(next, 1e-9);
   settled[1] = bitcast<f32>(atomicLoad(&acc[1]));
   settled[2] = bitcast<f32>(atomicLoad(&acc[2]));
+
+  var s = 0.0;
+  var c = 0.0;
+  for (var i = 0u; i < arrayLength(&partial); i++) {
+    s = s + partial[i].x;
+    c = c + partial[i].y;
+  }
+  settled[3] = select(0.0, s / c, c > 0.0);
 }
