@@ -256,7 +256,8 @@ def _physics_regime(spec):
 
 
 def _leakage(leak_max, leak_mean, u_inf):
-    rel = leak_max / u_inf
+    # Listed even when unsampled, a missing check looks like a passed one
+    rel = None if leak_max is None else leak_max / u_inf
     mean_note = ""
     if leak_mean is not None:
         # gated on the max because the Cd bound was measured against it
@@ -264,10 +265,11 @@ def _leakage(leak_max, leak_mean, u_inf):
     yield Check(
         id="body_leakage",
         status=_band(rel, 0.005, 0.02, False),
-        measured=float(rel),
+        measured=None if rel is None else float(rel),
         threshold="<=0.5% of u_inf left inside the body (<=2% marginal), bounding "
                   "the Cd bias at 0.25% and 1%",
-        note="the projection puts back what the penalisation removed. Cd bias is at "
+        note="nothing has been sampled inside the body yet" if rel is None else
+             "the projection puts back what the penalisation removed. Cd bias is at "
              "most half the leak, so this is the one check that converts to an error "
              "in the answer, as a bound rather than an estimate. penalty_iters is the "
              "knob; eta does nothing and a smaller time step helps" + mean_note,
@@ -294,8 +296,7 @@ def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
     checks += list(_domain(spec))
     if area_nominal:
         checks += list(_geometry(area_raster, area_nominal))
-    if leak_max is not None:
-        checks += list(_leakage(leak_max, leak_mean, spec.flow.u_inf))
+    checks += list(_leakage(leak_max, leak_mean, spec.flow.u_inf))
     checks += list(_statistics(cycles, peak_fraction, steady))
     checks += list(_force_consistency(cd_pen, cd_cv))
     return Validity.of(checks)

@@ -1,5 +1,6 @@
 import type { CaseSpec, Check, Validity } from '@contract';
 import { cellSize, lRef, worst } from '@contract';
+import { contour } from './geometry/shapes';
 import { CYLINDER_3D_ONSET_RE, GHIA_CITE } from './refdata';
 
 function band(
@@ -16,16 +17,29 @@ function band(
 }
 
 function resolution(spec: CaseSpec, h: number): Check[] {
-  const d = spec.body!.d;
-  const nBody = d / h;
+  const body = spec.body!;
+  const d = body.d;
+  const poly = contour(body);
+  let span = d;
+  if (poly) {
+    const xs = poly.map((p) => p[0]);
+    const ys = poly.map((p) => p[1]);
+    const ext = (v: number[]) => Math.max(...v) - Math.min(...v);
+    span = Math.min(ext(xs), ext(ys)) * d;
+  }
+  const nBody = span / h;
+  const thin = poly !== null && span < 0.5 * d;
   const delta = d / Math.sqrt(spec.flow.re);
   return [
     {
       id: 'resolution_body',
       status: band(nBody, 20.0, 10.0, true),
       measured: nBody,
-      threshold: '>=20 cells across the body (>=10 marginal)',
-      note: 'a staircased body is a different body',
+      threshold: '>=20 cells across the narrowest part of the body (>=10 marginal)',
+      note: thin
+        ? `the thickness, not the chord: this section is ${(span / d).toFixed(3)} `
+          + 'of its nominal size across'
+        : 'a staircased body is a different body',
       ref: 'PROVISIONAL: replace with the value the grid study earns',
     },
     {
@@ -224,18 +238,21 @@ function physicsRegime(spec: CaseSpec): Check[] {
   }];
 }
 
-function leakage(leakMax: number, uInf: number): Check[] {
-  const rel = leakMax / uInf;
+function leakage(leakMax: number | null, uInf: number): Check[] {
+  const rel = leakMax === null ? null : leakMax / uInf;
   return [{
     id: 'body_leakage',
     status: band(rel, 0.005, 0.02, false),
     measured: rel,
     threshold: '<=0.5% of u_inf left inside the body (<=2% marginal), bounding '
       + 'the Cd bias at 0.25% and 1%',
-    note: 'the projection puts back what the penalisation removed. Cd bias is at '
-      + 'most half the leak, so this is the one check that converts to an error in '
-      + 'the answer, as a bound rather than an estimate. penalty_iters is the knob; '
-      + 'eta does nothing and a smaller time step helps',
+    note: leakMax === null
+      ? 'not sampled yet: the velocity inside the body is reduced on the GPU and '
+        + 'read back periodically, and no read has landed for this run'
+      : 'the projection puts back what the penalisation removed. Cd bias is at '
+        + 'most half the leak, so this is the one check that converts to an error in '
+        + 'the answer, as a bound rather than an estimate. penalty_iters is the knob; '
+        + 'eta does nothing and a smaller time step helps',
     ref: 'bench/ib.py for the leak. The bound from Cd bias against leak on three '
       + 'grids over a 400x range: 12 of 12 points fall under 0.5 and the ratio '
       + 'drops as the leak drops, so 0.5 bounds it and is not a coefficient. eta '
@@ -268,9 +285,7 @@ export function assess(a: AssessArgs): Validity {
   checks.push(...resolution(spec, cellSize(spec)));
   checks.push(...domain(spec));
   if (a.areaNominal) checks.push(...geometry(a.areaRaster ?? NaN, a.areaNominal));
-  if (a.leakMax !== undefined && a.leakMax !== null) {
-    checks.push(...leakage(a.leakMax, spec.flow.u_inf));
-  }
+  checks.push(...leakage(a.leakMax ?? null, spec.flow.u_inf));
   checks.push(...statistics(a.cycles ?? 0.0, a.peakFraction ?? 0.0, a.steady ?? false));
   checks.push(...forceConsistency(a.cdPen ?? null, a.cdCv ?? null));
   return { verdict: worst(checks), checks };
