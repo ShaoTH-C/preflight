@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,11 +26,35 @@ const chrome = spawn(CHROME, [
   'about:blank',
 ], { stdio: 'ignore' });
 
+let cleaned = false;
 const cleanup = () => {
-  chrome.kill();
-  try { rmSync(profile, { recursive: true, force: true }); } catch { }
+  if (cleaned) return;
+  cleaned = true;
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/pid', String(chrome.pid), '/t', '/f'], { stdio: 'ignore' });
+    } else {
+      process.kill(-chrome.pid, 'SIGKILL');
+    }
+  } catch { /* already gone */ }
+  for (let i = 0; i < 5; i++) {
+    try {
+      rmSync(profile, { recursive: true, force: true });
+      return;
+    } catch {
+      spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},200)']);
+    }
+  }
 };
-process.on('exit', cleanup);
+for (const sig of ['exit', 'SIGINT', 'SIGTERM', 'uncaughtException']) {
+  process.on(sig, (err) => {
+    cleanup();
+    if (sig === 'uncaughtException') {
+      console.error(err);
+      process.exit(1);
+    }
+  });
+}
 
 async function port() {
   for (let i = 0; i < 120; i++) {

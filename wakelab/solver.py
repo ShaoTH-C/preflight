@@ -27,6 +27,13 @@ class Solver:
         self.p = np.zeros((self.nx, self.ny))
 
         self.dt = t.dt if t.dt else self._pick_dt()
+        if self.nu * self.dt / self.h**2 > self.DIFFUSION_HARD_LIMIT:
+            raise ValueError(
+                f"diffusion number {self.nu * self.dt / self.h**2:.4g} is past the "
+                f"AB2 limit of {self.DIFFUSION_HARD_LIMIT}; measured stable at 0.124 "
+                f"and divergent at 0.126. Drop time.dt below "
+                f"{self.DIFFUSION_HARD_LIMIT * self.h**2 / self.nu:.4g} or let it be chosen."
+            )
         self.t = 0.0
         self.step_count = 0
 
@@ -70,6 +77,7 @@ class Solver:
 
     # AB2 needs nu*dt/h^2 below 1/8
     DIFFUSION_LIMIT = 0.1
+    DIFFUSION_HARD_LIMIT = 0.125
 
     def _pick_dt(self) -> float:
         u = self.spec.flow.u_inf

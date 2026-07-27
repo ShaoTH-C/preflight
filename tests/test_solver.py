@@ -109,9 +109,19 @@ def test_dt_stays_inside_the_ab2_diffusion_limit(re):
     assert s.diffusion_number <= 0.125
 
 
-def test_blowup_raises_instead_of_returning_nan():
+def test_an_explicit_dt_past_the_limit_is_refused_up_front():
     spec = external(re=20.0)
-    spec.time.dt = 4.0 * 0.125 * spec.domain.h**2 / spec.nu
+    spec.time.dt = 0.126 * spec.domain.h**2 / spec.nu
+    with pytest.raises(ValueError, match="diffusion number"):
+        Solver(spec)
+
+    spec.time.dt = 0.124 * spec.domain.h**2 / spec.nu
+    Solver(spec)
+
+
+def test_blowup_raises_instead_of_returning_nan():
+    spec = external(re=200.0)
+    spec.time.dt = 6.0 * spec.domain.h / spec.flow.u_inf
     s = Solver(spec)
     with np.errstate(all="ignore"), pytest.raises(FloatingPointError):
         for _ in range(4000):
