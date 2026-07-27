@@ -1,5 +1,5 @@
 import type { CaseSpec } from '@contract';
-import { cellSize, nu as specNu } from '@contract';
+import { bodies, cellSize, nu as specNu } from '@contract';
 import { axis, referenceLength, volumeFraction } from '../geometry/shapes';
 import kernels from './kernels.wgsl?raw';
 
@@ -96,8 +96,9 @@ export class GpuSolver {
     const xv = axis(nx, h, false);
     const yv = axis(ny + 1, h, true);
 
-    const chiU = volumeFraction(body, xu, yu, h);
-    const chiV = volumeFraction(body, xv, yv, h);
+    const all = bodies(this.spec);
+    const chiU = volumeFraction(all, xu, yu, h);
+    const chiV = volumeFraction(all, xv, yv, h);
 
     const coef = new Float32Array(nU + 2 * nV);
     for (let k = 0; k < nU; k++) coef[k] = Math.exp((-chiU[k] * this.dt) / n.eta);

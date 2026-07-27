@@ -1,7 +1,7 @@
 import './style.css';
 
 import type { CaseSpec } from '@contract';
-import { cellSize, refKind } from '@contract';
+import { bodies, cellSize, refKind } from '@contract';
 import { axis, nominalArea, volumeFraction } from './geometry/shapes';
 import { GpuSolver } from './solver/gpu';
 import type { Chi } from './solver/render';
@@ -63,19 +63,19 @@ let failure = '';
 async function assemble(spec: CaseSpec): Promise<Rig> {
   const { nx, ny } = spec.domain;
   const h = cellSize(spec);
-  const body = spec.body!;
-  const centre = volumeFraction(body, axis(nx, h, false), axis(ny, h, false), h);
+  const all = bodies(spec);
+  const centre = volumeFraction(all, axis(nx, h, false), axis(ny, h, false), h);
   let cells = 0;
   for (const c of centre) cells += c;
   return {
     solver: await GpuSolver.create(spec, BATCH),
     chi: {
       centre,
-      u: volumeFraction(body, axis(nx + 1, h, true), axis(ny, h, false), h),
-      v: volumeFraction(body, axis(nx, h, false), axis(ny + 1, h, true), h),
+      u: volumeFraction(all, axis(nx + 1, h, true), axis(ny, h, false), h),
+      v: volumeFraction(all, axis(nx, h, false), axis(ny + 1, h, true), h),
     },
     areaRaster: cells * h * h,
-    areaNominal: nominalArea(body),
+    areaNominal: all.reduce((sum, b) => sum + nominalArea(b), 0),
   };
 }
 
@@ -119,9 +119,12 @@ function rawReport(summary: ReturnType<typeof stats>): string {
     `${pad('grid')}${s.domain.nx} x ${s.domain.ny} = ${s.domain.nx * s.domain.ny} cells`,
     `${pad('h')}${cellSize(s).toExponential(4)} d`,
     `${pad('domain')}${s.domain.lx} x ${s.domain.ly} d`,
-    `${pad('body')}${b.kind}${b.naca ? ` ${b.naca}` : ''} at x = ${b.x} d, y = ${b.y} d`,
-    `${pad('angle_deg')}${b.angle_deg} (positive is nose up)`,
-    `${pad('reference')}${refKind(b)} = ${solver.hRef.toFixed(6)} d`,
+    ...bodies(s).map((body, k) => `${pad(k === 0 ? 'body' : `body ${k + 1}`)}`
+      + `${body.kind}${body.naca ? ` ${body.naca}` : ''} chord ${body.d} d`
+      + ` at x = ${body.x} d, y = ${body.y} d, angle_deg ${body.angle_deg}`),
+    `${pad('angles')}positive is nose up`,
+    `${pad('reference')}${refKind(b)} = ${solver.hRef.toFixed(6)} d`
+      + `${s.extra?.length ? ', the primary body only' : ''}`,
     '',
     `${pad('re')}${s.flow.re}`,
     `${pad('nu')}${solver.nu.toExponential(4)}`,
@@ -238,6 +241,8 @@ async function frame() {
 
   try {
     const samples = await active.solver.run(BATCH);
+    if (mine !== generation) return;
+    if (active.solver.steps === BATCH) await view.readStats();
     if (mine !== generation) return;
     for (const s of samples) {
       const [cd, cl] = active.solver.coefficients(s.fx, s.fy);

@@ -1,5 +1,5 @@
 import type { CaseSpec, Check, Validity } from '@contract';
-import { cellSize, lRef, worst } from '@contract';
+import { bodies, cellSize, lRef, worst } from '@contract';
 import { contour } from './geometry/shapes';
 import { CYLINDER_3D_ONSET_RE, GHIA_CITE } from './refdata';
 
@@ -275,6 +275,21 @@ export interface AssessArgs {
   leakMax?: number | null;
 }
 
+function multiBody(spec: CaseSpec): Check[] {
+  const n = bodies(spec).length;
+  if (n <= 1) return [];
+  return [{
+    id: 'multi_body',
+    status: 'UNVALIDATED',
+    measured: n,
+    threshold: 'one body, or per-body forces which are not implemented',
+    note: 'the flow is solved over the union and the picture is right; the '
+      + "coefficients are the summed force over the primary body's reference "
+      + 'length, which is not a quantity to compare against anything',
+    ref: 'own limitation',
+  }];
+}
+
 export function assess(a: AssessArgs): Validity {
   const spec = a.spec;
   const checks: Check[] = [];
@@ -286,6 +301,7 @@ export function assess(a: AssessArgs): Validity {
   checks.push(...domain(spec));
   if (a.areaNominal) checks.push(...geometry(a.areaRaster ?? NaN, a.areaNominal));
   checks.push(...leakage(a.leakMax ?? null, spec.flow.u_inf));
+  checks.push(...multiBody(spec));
   checks.push(...statistics(a.cycles ?? 0.0, a.peakFraction ?? 0.0, a.steady ?? false));
   checks.push(...forceConsistency(a.cdPen ?? null, a.cdCv ?? null));
   return { verdict: worst(checks), checks };

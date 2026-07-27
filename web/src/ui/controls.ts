@@ -1,4 +1,4 @@
-import type { BodyKind, CaseSpec } from '@contract';
+import type { Body, BodyKind, CaseSpec } from '@contract';
 import { DEFAULT_NUMERICS, SCHEMA_VERSION } from '@contract';
 import { parseDesignation } from '../geometry/shapes';
 import type { AirfoilInput } from './airfoil-input';
@@ -25,6 +25,11 @@ export interface Settings {
   sorSweeps: number;
   tStats: number;
   field: FieldName;
+  tail: boolean;
+  tailGap: number;
+  tailRise: number;
+  tailChord: number;
+  tailAngleDeg: number;
 }
 
 const DEFAULTS: Settings = {
@@ -40,6 +45,11 @@ const DEFAULTS: Settings = {
   sorSweeps: 24,
   tStats: 40,
   field: 'vorticity',
+  tail: false,
+  tailGap: 4,
+  tailRise: 0,
+  tailChord: 0.4,
+  tailAngleDeg: -2,
 };
 
 export const SOR_DIVERGES_BELOW = 8;
@@ -49,16 +59,30 @@ const UPSTREAM_FRACTION = 0.3;
 export function buildSpec(s: Settings): CaseSpec {
   const nx = Math.round(s.lx * s.cellsPerD);
   const ny = Math.round(s.ly * s.cellsPerD);
+  const x = Math.round(s.lx * UPSTREAM_FRACTION);
+  const y = s.ly / 2;
+  const extra: Body[] | null = s.tail ? [{
+    kind: 'naca',
+    x: x + s.tailGap,
+    y: y + s.tailRise,
+    d: s.tailChord,
+    angle_deg: s.tailAngleDeg,
+    naca: '0012',
+    points: null,
+    ref: null,
+  }] : null;
   return {
-    name: `${s.shape === 'polygon' ? s.sectionName || 'section' : s.shape}-re${s.re}`,
+    name: `${s.shape === 'polygon' ? s.sectionName || 'section' : s.shape}`
+      + `${s.tail ? '-tail' : ''}-re${s.re}`,
     kind: 'external',
     domain: { lx: s.lx, ly: s.ly, nx, ny },
     flow: { re: s.re, u_inf: 1, inlet: 'uniform', walls: 'slip' },
     time: { t_end: 1e6, t_stats_start: s.tStats, dt: null, cfl_target: 0.5 },
+    extra,
     body: {
       kind: s.shape,
-      x: Math.round(s.lx * UPSTREAM_FRACTION),
-      y: s.ly / 2,
+      x,
+      y,
       d: 1,
       angle_deg: s.shape === 'circle' ? 0 : s.angleDeg,
       naca: s.shape === 'naca' ? s.naca : null,
@@ -109,6 +133,11 @@ function fromQuery(): Settings {
     sorSweeps: Math.round(num('sor', DEFAULTS.sorSweeps, 4, 128) / 4) * 4,
     tStats: num('tstats', DEFAULTS.tStats, 0, 200),
     field: field === 'speed' || field === 'pressure' ? field : DEFAULTS.field,
+    tail: q.get('tail') === '1',
+    tailGap: num('tgap', DEFAULTS.tailGap, 1, 12),
+    tailRise: num('trise', DEFAULTS.tailRise, -4, 4),
+    tailChord: num('tchord', DEFAULTS.tailChord, 0.1, 1),
+    tailAngleDeg: num('tangle', DEFAULTS.tailAngleDeg, -20, 20),
   };
 }
 
@@ -166,6 +195,7 @@ export class Controls {
   private angleRow: Row;
   private shapeSelect!: HTMLSelectElement;
   private section!: AirfoilInput;
+  private tailRows: Row[] = [];
   private sweepRow: Row;
   private derived: HTMLDivElement;
   private readouts = new Map<keyof Settings, HTMLSpanElement>();
@@ -239,6 +269,40 @@ export class Controls {
       this.paint();
     };
     angle.onchange = () => this.commit('rebuild');
+
+    const tail = group(host, 'Second body');
+    const on = el('input');
+    on.type = 'checkbox';
+    on.id = 'tail-on';
+    on.checked = s.tail;
+    const onLabel = el('label', undefined, ' a body behind the first');
+    onLabel.htmlFor = on.id;
+    const onRow = el('div', 'ctl');
+    onRow.append(on, onLabel);
+    tail.append(onRow);
+    on.onchange = () => {
+      s.tail = on.checked;
+      this.commit('rebuild');
+    };
+
+    const tailKnobs: [keyof Settings, string, HTMLInputElement, (v: number) => void][] = [
+      ['tailGap', 'gap behind', slider(1, 12, 0.5, s.tailGap), (v) => { s.tailGap = v; }],
+      ['tailRise', 'rise above', slider(-4, 4, 0.25, s.tailRise), (v) => { s.tailRise = v; }],
+      ['tailChord', 'chord', slider(0.1, 1, 0.05, s.tailChord), (v) => { s.tailChord = v; }],
+      ['tailAngleDeg', 'incidence', slider(-20, 20, 1, s.tailAngleDeg), (v) => {
+        s.tailAngleDeg = v;
+      }],
+    ];
+    this.tailRows = tailKnobs.map(([key, label, input, set]) => {
+      const r = row(tail, label, input);
+      this.readouts.set(key, r.readout);
+      input.oninput = () => {
+        set(Number(input.value));
+        this.paint();
+      };
+      input.onchange = () => this.commit('rebuild');
+      return r;
+    });
 
     const grid = group(host, 'Grid');
     const cells = slider(4, 32, 2, s.cellsPerD);
@@ -335,6 +399,11 @@ export class Controls {
     set('ly', `${s.ly} d → ${Math.round(s.ly * s.cellsPerD)} cells`);
     set('sorSweeps', `${s.sorSweeps} sweeps`);
     set('tStats', `t = ${s.tStats}`);
+    set('tailGap', `${s.tailGap} c`);
+    set('tailRise', `${s.tailRise} c`);
+    set('tailChord', `${s.tailChord} c`);
+    set('tailAngleDeg', `${s.tailAngleDeg}°`);
+    for (const r of this.tailRows) r.root.hidden = !s.tail;
     const starved = s.sorSweeps < SOR_DIVERGES_BELOW;
     this.sweepRow.note.hidden = false;
     this.sweepRow.note.classList.toggle('bad', starved);
@@ -361,6 +430,13 @@ export class Controls {
       field: s.field,
     });
     if (s.shape === 'naca') q.set('naca', s.naca);
+    if (s.tail) {
+      q.set('tail', '1');
+      q.set('tgap', String(s.tailGap));
+      q.set('trise', String(s.tailRise));
+      q.set('tchord', String(s.tailChord));
+      q.set('tangle', String(s.tailAngleDeg));
+    }
     history.replaceState(null, '', `${location.pathname}?${q}`);
   }
 }

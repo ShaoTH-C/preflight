@@ -164,13 +164,18 @@ export function sdf(body: Body, x: number, y: number, poly?: number[][] | null):
 }
 
 export function volumeFraction(
-  body: Body, xs: Float64Array | number[], ys: Float64Array | number[], h: number,
+  body: Body | Body[], xs: Float64Array | number[], ys: Float64Array | number[], h: number,
 ): Float32Array {
-  const poly = contour(body);
+  // not the sum of fractions, that goes past 1 where bodies touch
+  const list = Array.isArray(body) ? body : [body];
+  const polys = list.map((b) => contour(b));
   const out = new Float32Array(xs.length * ys.length);
   for (let i = 0; i < xs.length; i++) {
     for (let j = 0; j < ys.length; j++) {
-      const phi = sdf(body, xs[i], ys[j], poly);
+      let phi = Infinity;
+      for (let k = 0; k < list.length; k++) {
+        phi = Math.min(phi, sdf(list[k], xs[i], ys[j], polys[k]));
+      }
       out[i * ys.length + j] = Math.min(1, Math.max(0, 0.5 - phi / h));
     }
   }
