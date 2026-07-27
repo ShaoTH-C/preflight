@@ -65,6 +65,7 @@ a { color: #06c; text-decoration: underline; }
   resize: vertical;
 }
 .airfoil textarea.bad { color: #c00; }
+.airfoil.off textarea { color: #777; }
 .airfoil.over textarea { border: 1px dashed #06c; }
 
 .buttons { margin-bottom: 12px; }

@@ -1,6 +1,7 @@
 import type { BodyKind, CaseSpec } from '@contract';
 import { DEFAULT_NUMERICS, SCHEMA_VERSION } from '@contract';
 import { parseDesignation } from '../geometry/shapes';
+import type { AirfoilInput } from './airfoil-input';
 import { createAirfoilInput } from './airfoil-input';
 
 export type FieldName = 'vorticity' | 'speed' | 'pressure';
@@ -164,6 +165,7 @@ export class Controls {
   private toggleBtn: HTMLButtonElement;
   private angleRow: Row;
   private shapeSelect!: HTMLSelectElement;
+  private section!: AirfoilInput;
   private sweepRow: Row;
   private derived: HTMLDivElement;
   private readouts = new Map<keyof Settings, HTMLSpanElement>();
@@ -206,13 +208,14 @@ export class Controls {
     shape.onchange = () => {
       if (shape.value === 'section') {
         if (!isSection(s.shape)) s.shape = s.points ? 'polygon' : 'naca';
+        if (s.shape === 'naca') this.section.show(s.naca);
       } else {
         s.shape = shape.value as Shape;
       }
       this.commit('rebuild');
     };
 
-    body.append(createAirfoilInput((pick) => {
+    this.section = createAirfoilInput((pick) => {
       if (pick.kind === 'naca') {
         s.shape = 'naca';
         s.naca = pick.code;
@@ -224,7 +227,9 @@ export class Controls {
         s.sectionName = pick.name;
       }
       this.commit('rebuild');
-    }));
+    });
+    body.append(this.section.root);
+    if (s.shape === 'naca') this.section.show(s.naca);
 
     const angle = slider(-45, 45, 1, s.angleDeg);
     this.angleRow = row(body, 'angle of attack', angle);
@@ -339,6 +344,7 @@ export class Controls {
     this.angleRow.root.classList.toggle('off', s.shape === 'circle');
     this.angleRow.root.querySelector('input')!.disabled = s.shape === 'circle';
     this.shapeSelect.value = isSection(s.shape) ? 'section' : s.shape;
+    this.section.root.classList.toggle('off', !isSection(s.shape));
   }
 
   private writeQuery() {

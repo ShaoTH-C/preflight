@@ -76,7 +76,12 @@ export function interpret(text: string): Reading | null {
 
 let seq = 0;
 
-export function createAirfoilInput(onPick: (p: AirfoilPick) => void): HTMLElement {
+export interface AirfoilInput {
+  root: HTMLElement;
+  show(text: string): void;
+}
+
+export function createAirfoilInput(onPick: (p: AirfoilPick) => void): AirfoilInput {
   const root = el('div', 'airfoil');
   const box = el('textarea');
   box.id = `airfoil-${(seq += 1)}`;
@@ -140,5 +145,13 @@ export function createAirfoilInput(onPick: (p: AirfoilPick) => void): HTMLElemen
   };
 
   status.hidden = true;
-  return root;
+  return {
+    root,
+    show(text: string) {
+      box.value = text;
+      const r = interpret(text);
+      if (r?.ok) last = JSON.stringify(r.pick);
+      read(false);
+    },
+  };
 }
