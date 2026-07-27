@@ -63,6 +63,19 @@ def test_a_second_body_makes_the_coefficients_unvalidated():
     assert pair["multi_body"].measured == 2.0
 
 
+def test_resolution_is_measured_on_the_body_that_is_worst_off():
+    assess = lambda s: {c.id: c for c in wakelab.assess(
+        s, max_cfl=0.4, max_div=1e-12, diffusion_number=0.08).checks}
+
+    wing = assess(spec_with(False))["resolution_body"].measured
+    pair = assess(spec_with(True))["resolution_body"].measured
+
+    assert wing == pytest.approx(0.12 * 12, rel=0.02)
+    assert pair == pytest.approx(0.09 * 0.4 * 12, rel=0.02)
+    assert pair < wing
+    assert "the narrowest body" in assess(spec_with(True))["resolution_body"].note
+
+
 def test_the_spec_round_trips_with_extra_bodies():
     import json
 

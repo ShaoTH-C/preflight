@@ -24,19 +24,25 @@ def _band(value, ok, marginal, higher_is_better):
 def _resolution(spec, h):
     from wakelab import geometry
 
+    def narrowest(body):
+        poly = geometry.contour(body)
+        if poly is None:
+            return body.d, body.d
+        return float(min(np.ptp(poly[:, 0]), np.ptp(poly[:, 1]))) * body.d, body.d
+
     d = spec.body.d
-    poly = geometry.contour(spec.body)
-    span = d if poly is None else float(min(np.ptp(poly[:, 0]), np.ptp(poly[:, 1]))) * d
+    span, own_d = min((narrowest(b) for b in spec.bodies), key=lambda s: s[0])
+    thin = span < 0.5 * own_d
     n_body = span / h
-    thin = poly is not None and span < 0.5 * d
+    which = "" if len(spec.bodies) == 1 else " (the narrowest body, not the first)"
     yield Check(
         id="resolution_body",
         status=_band(n_body, 20.0, 10.0, True),
         measured=float(n_body),
         threshold=">=20 cells across the narrowest part of the body (>=10 marginal)",
-        note=("the thickness, not the chord: this section is "
-              f"{span / d:.3f} of its nominal size across"
-              if thin else "a staircased body is a different body"),
+        note=(f"the thickness, not the chord: this section is "
+              f"{span / own_d:.3f} of its nominal size across{which}"
+              if thin else f"a staircased body is a different body{which}"),
         ref="PROVISIONAL: replace with the value the grid study earns",
     )
 
@@ -196,6 +202,47 @@ def _multi_body(spec):
              "coefficients are the summed force over the primary body's reference "
              "length, which is not a quantity to compare against anything",
         ref="own limitation",
+    )
+
+
+def _actuator_disc(spec, h):
+    disks = spec.disks or []
+    if not disks:
+        return
+    yield Check(
+        id="actuator_disc",
+        status="UNVALIDATED",
+        measured=float(len(disks)),
+        threshold="no resolution clears this; the model is the limit, not the grid",
+        note="a uniform body force over a segment: no swirl, no blade count, no tip "
+             "vortices, nothing that knows a rotor has blades. Plane 2D induction is "
+             "not the axisymmetric momentum-theory induction either, which is why ct "
+             "here is a 2D coefficient and Disk.momentum_to_2d exists to convert one "
+             "to the other. The thrust that goes in is exact; the wake it makes has "
+             "not been compared against anything",
+        ref="Madsen 2023 WES 8:1853",
+    )
+
+    span = min(k.span for k in disks) / h
+    thickness = min(k.thickness for k in disks) / h
+    yield Check(
+        id="disc_resolution",
+        status=_band(span, 12.0, 6.0, True),
+        measured=float(span),
+        threshold=">=12 cells across the shortest disc's span (>=6 marginal)",
+        note="below this the segment is a handful of point forces and where it "
+             "happens to sit inside a cell starts to show. The total thrust does not "
+             "move - the source is scaled to it - so this is entirely about the shape "
+             f"of the loading. The thinnest disc here is {thickness:.2g} cells thick; "
+             "under one cell the force spreads over about a cell whatever thickness "
+             "was asked for",
+        ref="own study, Re=200 disc at ct=0.4 in a 16x10 d channel: sliding the disc "
+            "through one cell moves the induction by 16% of itself at a span of 4 "
+            "cells, 7.4% at 6 and 2.1% at 8, then stops falling around 1% at 12 and "
+            "16, which is this measurement's floor rather than a plateau. Refining "
+            "the grid at fixed span leaves the induction 5.2 / 1.8 / 0.9 / 0.3% off "
+            "the 32-cell value at 4 / 6 / 8 / 12 cells, but that refines everything "
+            "at once and is the weaker of the two",
     )
 
 
