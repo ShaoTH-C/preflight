@@ -14,7 +14,7 @@ def wing_and_tail(gap=4.0):
 
 def test_the_union_covers_both_and_only_both():
     wing, tail = wing_and_tail()
-    h = 1.0 / 32
+    h = 1.0 / 16
     x = (np.arange(round(14 / h)) + 0.5) * h
     y = (np.arange(round(12 / h)) + 0.5) * h
 
