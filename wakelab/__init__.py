@@ -1,3 +1,9 @@
-from wakelab.solver import Solver, VERSION
+from contract.contracts import Body, CaseSpec, Domain, Flow, Numerics, Result, Time
+from wakelab.cases import run
+from wakelab.solver import VERSION, Solver
+from wakelab.validity import assess
 
-__all__ = ["Solver", "VERSION"]
+__all__ = [
+    "Body", "CaseSpec", "Domain", "Flow", "Numerics", "Result", "Time",
+    "Solver", "VERSION", "assess", "run",
+]
