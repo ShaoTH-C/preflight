@@ -6,11 +6,12 @@ from contract.contracts import Body
 
 
 def _rotate(dx, dy, angle_deg: float):
+    # world to body frame, a positive angle pitches the nose up
     if angle_deg == 0.0:
         return dx, dy
     a = np.deg2rad(angle_deg)
     c, s = np.cos(a), np.sin(a)
-    return c * dx + s * dy, -s * dx + c * dy
+    return c * dx - s * dy, s * dx + c * dy
 
 
 def naca4(code: str, n: int = 200) -> np.ndarray:

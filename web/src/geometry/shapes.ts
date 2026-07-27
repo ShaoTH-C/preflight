@@ -2,12 +2,13 @@
 
 import type { Body } from '@contract';
 
+// a positive angle pitches the nose up
 function rotate(dx: number, dy: number, angleDeg: number): [number, number] {
   if (angleDeg === 0) return [dx, dy];
   const a = (angleDeg * Math.PI) / 180;
   const c = Math.cos(a);
   const s = Math.sin(a);
-  return [c * dx + s * dy, -s * dx + c * dy];
+  return [c * dx - s * dy, s * dx + c * dy];
 }
 
 export function naca4(code: string, n = 200): number[][] {

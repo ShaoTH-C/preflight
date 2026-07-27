@@ -38,6 +38,27 @@ def test_square_and_polygon_agree():
     assert np.abs(a - b).max() < 1e-12
 
 
+@pytest.mark.parametrize("angle", [5.0, 10.0, 20.0])
+def test_positive_angle_of_attack_pitches_the_nose_up(angle):
+    body = Body(kind="naca", x=0.0, y=0.0, d=1.0, naca="0012", angle_deg=angle)
+    poly = geometry.contour(body)
+    le = poly[np.argmin(poly[:, 0])]
+    te = poly[np.argmax(poly[:, 0])]
+    _, le_y = geometry._rotate(le[0], le[1], -angle)
+    _, te_y = geometry._rotate(te[0], te[1], -angle)
+    assert le_y > te_y, f"leading edge must sit above the trailing edge at +{angle} deg"
+
+
+def test_the_rasterised_body_agrees_with_the_contour():
+    h = 1.0 / 48
+    x = (np.arange(96) + 0.5) * h - 1.0
+    body = Body(kind="naca", x=0.0, y=0.0, d=1.0, naca="0012", angle_deg=10.0)
+    chi = geometry.volume_fraction(body, x, x, h)
+    nose = np.average(x, weights=chi[: len(x) // 2].sum(0))
+    tail = np.average(x, weights=chi[len(x) // 2:].sum(0))
+    assert nose > tail, f"upstream half should sit higher: {nose:.4f} vs {tail:.4f}"
+
+
 def test_rotated_square_frontal_height():
     body = Body(kind="square", x=0, y=0, d=1.0, angle_deg=45.0)
     assert geometry.frontal_height(body) == pytest.approx(np.sqrt(2.0), rel=1e-12)
