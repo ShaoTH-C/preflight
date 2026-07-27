@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>wakelab</title>
+  </head>
+  <body>
+    <div class="app">
+      <header class="head">
+        <h1>wakelab</h1>
+        <p class="tagline">2D incompressible flow past a body. Every number carries the checks that decide whether it means anything.</p>
+        <div class="verdict" id="verdict" data-status="UNVALIDATED">
+          <span class="chip" data-status="UNVALIDATED">UNVALIDATED</span>
+          <span class="summary">nothing has been solved yet</span>
+        </div>
+      </header>
+
+      <aside class="side" id="controls"></aside>
+
+      <main class="stage">
+        <canvas id="field"></canvas>
+        <div class="legend" id="legend"></div>
+        <p class="status" id="status">idle</p>
+      </main>
+
+      <section class="panel" id="panel"></section>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
