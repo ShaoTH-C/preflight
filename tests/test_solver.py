@@ -41,17 +41,18 @@ def test_velocity_is_divergence_free_after_every_step(spec):
 
 
 def test_uniform_stream_is_preserved_without_a_body():
-    spec = external()
-    s = Solver(spec)
-    s.chi_u[:] = 0.0
-    s.chi_v[:] = 0.0
-    s.decay_u = np.ones_like(s.chi_u)
-    s.decay_v = np.ones_like(s.chi_v)
-    s.kick[:] = 0.0
+    s = Solver(external(ib="none", trigger_amp=0.0))
     for _ in range(30):
         s.step()
     assert np.abs(s.u - 1.0).max() < 1e-10
     assert np.abs(s.v).max() < 1e-10
+
+
+def test_unimplemented_inlet_refuses_instead_of_running_something_else():
+    spec = external()
+    spec.flow.inlet = "parabolic"
+    with pytest.raises(NotImplementedError):
+        Solver(spec)
 
 
 @pytest.mark.parametrize("iters,tol", [(1, 0.07), (4, 0.01)])

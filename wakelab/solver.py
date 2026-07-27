@@ -13,6 +13,8 @@ class Solver:
     def __init__(self, spec: CaseSpec):
         self.spec = spec
         d, f, t, n = spec.domain, spec.flow, spec.time, spec.numerics
+        if f.inlet != "uniform":
+            raise NotImplementedError(f"inlet={f.inlet!r} is not implemented yet")
         self.nx, self.ny, self.h = d.nx, d.ny, d.h
         self.nu = spec.nu
         self.beta = n.blend if n.convection == "blend" else (1.0 if n.convection == "upwind" else 0.0)
@@ -41,9 +43,10 @@ class Solver:
             yu = (np.arange(self.ny) + 0.5) * h
             xv = (np.arange(self.nx) + 0.5) * h
             yv = np.arange(self.ny + 1) * h
-            self.chi_u = geometry.volume_fraction(spec.body, xu, yu, h)
-            self.chi_v = geometry.volume_fraction(spec.body, xv, yv, h)
-            self.chi_c = geometry.volume_fraction(spec.body, xv, yu, h)
+            zero = n.ib == "none"
+            self.chi_u = geometry.volume_fraction(spec.body, xu, yu, h) * (not zero)
+            self.chi_v = geometry.volume_fraction(spec.body, xv, yv, h) * (not zero)
+            self.chi_c = geometry.volume_fraction(spec.body, xv, yu, h) * (not zero)
             self.decay_u = np.exp(-self.chi_u * self.dt / n.eta)
             self.decay_v = np.exp(-self.chi_v * self.dt / n.eta)
             self.h_ref = geometry.frontal_height(spec.body)
