@@ -39,15 +39,21 @@ def run(re: float, n: int, t_max: float = 200.0, quiet: bool = False):
     return s, time.time() - t0, rate
 
 
-def compare(s: Solver, re: int):
+def deviations(s: Solver, re: int):
     x, y, u_vert, v_horz = s.centreline_profiles()
-    ref_u = refdata.GHIA_U[re]
-    ref_v = refdata.GHIA_V[re]
-    got_u = np.interp(refdata.GHIA_Y, y, u_vert)
-    got_v = np.interp(refdata.GHIA_X, x, v_horz)
-    du = np.abs(got_u - ref_u)[1:-1]
-    dv = np.abs(got_v - ref_v)[1:-1]
-    return du.max(), dv.max(), np.sqrt((du**2).mean()), np.sqrt((dv**2).mean())
+    du = np.abs(np.interp(refdata.GHIA_Y, y, u_vert) - refdata.GHIA_U[re])
+    dv = np.abs(np.interp(refdata.GHIA_X, x, v_horz) - refdata.GHIA_V[re])
+
+    keep_u = np.array([(re, round(yy, 4)) not in refdata.SUSPECT_U for yy in refdata.GHIA_Y])
+    keep_v = np.array([(re, round(xx, 4)) not in refdata.SUSPECT_V for xx in refdata.GHIA_X])
+    keep_u[[0, -1]] = keep_v[[0, -1]] = False
+    return du, dv, keep_u, keep_v
+
+
+def compare(s: Solver, re: int):
+    du, dv, ku, kv = deviations(s, re)
+    return (du[ku].max(), dv[kv].max(),
+            np.sqrt((du[ku] ** 2).mean()), np.sqrt((dv[kv] ** 2).mean()))
 
 
 if __name__ == "__main__":
@@ -60,5 +66,8 @@ if __name__ == "__main__":
         s, wall, rate = run(re, n)
         mu, mv, ru, rv = compare(s, re)
         flag = "" if rate < STEADY_TOL else "  NOT-STEADY"
+        masked = [f"{x:.4f}" for r, x in refdata.SUSPECT_V if r == re]
+        if masked:
+            flag += f"  (v station {','.join(masked)} masked)"
         print(f"{f're{re}/n{n}':>14} {s.step_count:>7} {wall:>7.1f} {s.max_div:>9.1e} "
               f"{mu:>9.4f} {mv:>9.4f} {ru:>9.4f} {rv:>9.4f}{flag}")

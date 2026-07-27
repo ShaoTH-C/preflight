@@ -1,0 +1,137 @@
+// mirror of contracts.py
+
+export const SCHEMA_VERSION = 1;
+
+export type Status = 'OK' | 'MARGINAL' | 'UNVALIDATED' | 'INVALID';
+
+export const STATUS_ORDER: Status[] = ['OK', 'MARGINAL', 'UNVALIDATED', 'INVALID'];
+
+export type BodyKind = 'circle' | 'square' | 'naca' | 'polygon';
+
+export interface Domain {
+  lx: number; // in units of d
+  ly: number;
+  nx: number;
+  ny: number;
+}
+
+export interface Body {
+  kind: BodyKind;
+  x: number;
+  y: number;
+  d: number;
+  angle_deg: number;
+  naca?: string | null;
+  points?: number[][] | null;
+}
+
+export interface Flow {
+  re: number;
+  u_inf: number;
+  inlet: 'uniform' | 'parabolic';
+  walls: 'slip' | 'noslip';
+}
+
+export interface Time {
+  t_end: number;
+  t_stats_start: number;
+  dt?: number | null;
+  cfl_target: number;
+}
+
+export interface Numerics {
+  convection: 'central' | 'upwind' | 'blend';
+  blend: number;
+  ib: 'brinkman' | 'none';
+  eta: number;
+  poisson_tol: number;
+  poisson_max_iter: number;
+  penalty_iters: number;
+  trigger_t: number;
+  trigger_amp: number;
+}
+
+export interface CaseSpec {
+  name: string;
+  kind: 'external' | 'cavity';
+  domain: Domain;
+  flow: Flow;
+  time: Time;
+  body?: Body | null;
+  numerics: Numerics;
+  version: number;
+}
+
+export interface Check {
+  id: string;
+  status: Status;
+  measured: number | null;
+  threshold: string;
+  note: string;
+  ref: string;
+}
+
+export interface Validity {
+  verdict: Status;
+  checks: Check[];
+}
+
+export interface Scalars {
+  cd_mean: number | null;
+  cd_rms: number | null;
+  cd_max: number | null;
+  cl_mean: number | null;
+  cl_rms: number | null;
+  cl_max: number | null;
+  st: number | null;
+  recirc_len: number | null;
+  sep_angle_deg: number | null;
+}
+
+export interface Result {
+  spec_hash: string;
+  solver: { name: string; version: string; backend: string };
+  scalars: Scalars;
+  series: { t: number[]; cd: number[]; cl: number[]; div_max: number[] };
+  validity: Validity;
+  perf: Record<string, number>;
+  version: number;
+}
+
+export const COMPARE_TOL: Record<string, number> = {
+  cd_mean: 0.02,
+  st: 0.03,
+  cl_rms: 0.05,
+};
+
+export const DEFAULT_NUMERICS: Numerics = {
+  convection: 'blend',
+  blend: 0.1,
+  ib: 'brinkman',
+  eta: 1e-4,
+  poisson_tol: 1e-9,
+  poisson_max_iter: 2000,
+  penalty_iters: 4,
+  trigger_t: 2.0,
+  trigger_amp: 0.1,
+};
+
+export function worst(checks: Check[]): Status {
+  let out: Status = 'OK';
+  for (const c of checks) {
+    if (STATUS_ORDER.indexOf(c.status) > STATUS_ORDER.indexOf(out)) out = c.status;
+  }
+  return out;
+}
+
+export function lRef(spec: CaseSpec): number {
+  return spec.kind === 'cavity' ? spec.domain.lx : spec.body!.d;
+}
+
+export function nu(spec: CaseSpec): number {
+  return (spec.flow.u_inf * lRef(spec)) / spec.flow.re;
+}
+
+export function cellSize(spec: CaseSpec): number {
+  return spec.domain.lx / spec.domain.nx;
+}

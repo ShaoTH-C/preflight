@@ -1,0 +1,13 @@
+[project]
+name = "wakelab"
+version = "0.1.0"
+description = "2D incompressible flow solver that reports validity alongside every number"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26", "scipy>=1.11"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not slow'"
+markers = [
+  "slow: benchmark-scale runs; deselected by default, run with -m slow",
+]

@@ -9,13 +9,6 @@ from wakelab.poisson import FastPoisson
 VERSION = "0.1.0"
 
 
-def _flux(adv, lo, hi, beta):
-    f = 0.5 * adv * (lo + hi)
-    if beta != 0.0:
-        f -= (0.5 * beta) * np.abs(adv) * (hi - lo)
-    return f
-
-
 class Solver:
     def __init__(self, spec: CaseSpec):
         self.spec = spec
@@ -111,35 +104,40 @@ class Solver:
         return g
 
     def _rhs(self, u, v):
+        # hot loop, avoid full-size temporaries
         h, nu, beta = self.h, self.nu, self.beta
         uy = self._u_y_ghosts(u)
         vx = self._v_x_ghosts(v)
+        ih2 = 1.0 / h**2
 
         uc = 0.5 * (u[:-1, :] + u[1:, :])
-        fux = _flux(uc, u[:-1, :], u[1:, :], beta)
-        duudx = (fux[1:, :] - fux[:-1, :]) / h
-
-        v_cor = 0.5 * (vx[:-1, :] + vx[1:, :])
-        fuy = _flux(v_cor, uy[:, :-1], uy[:, 1:], beta)
-        duvdy = (fuy[:, 1:] - fuy[:, :-1]) / h
-
-        lap_u = (u[:-2, :] - 2.0 * u[1:-1, :] + u[2:, :]) / h**2 + (
-            uy[1:-1, :-2] - 2.0 * uy[1:-1, 1:-1] + uy[1:-1, 2:]
-        ) / h**2
-        ru = -duudx - duvdy[1:-1, :] + nu * lap_u
-
         vc = 0.5 * (v[:, :-1] + v[:, 1:])
-        fvy = _flux(vc, v[:, :-1], v[:, 1:], beta)
-        dvvdy = (fvy[:, 1:] - fvy[:, :-1]) / h
-
         u_cor = 0.5 * (uy[:, :-1] + uy[:, 1:])
-        fvx = _flux(u_cor, vx[:-1, :], vx[1:, :], beta)
-        duvdx = (fvx[1:, :] - fvx[:-1, :]) / h
+        v_cor = 0.5 * (vx[:-1, :] + vx[1:, :])
+        uv = u_cor * v_cor
 
-        lap_v = (vx[:-2, 1:-1] - 2.0 * vx[1:-1, 1:-1] + vx[2:, 1:-1]) / h**2 + (
-            v[:, :-2] - 2.0 * v[:, 1:-1] + v[:, 2:]
-        ) / h**2
-        rv = -duvdx[:, 1:-1] - dvvdy + nu * lap_v
+        fux = uc * uc
+        fvy = vc * vc
+        fuy = uv.copy()
+        fvx = uv
+        if beta != 0.0:
+            b = 0.5 * beta
+            fux -= b * np.abs(uc) * (u[1:, :] - u[:-1, :])
+            fvy -= b * np.abs(vc) * (v[:, 1:] - v[:, :-1])
+            fuy -= b * np.abs(v_cor) * (uy[:, 1:] - uy[:, :-1])
+            fvx -= b * np.abs(u_cor) * (vx[1:, :] - vx[:-1, :])
+
+        ru = (u[:-2, :] - 2.0 * u[1:-1, :] + u[2:, :]) + (
+            uy[1:-1, :-2] - 2.0 * uy[1:-1, 1:-1] + uy[1:-1, 2:])
+        ru *= nu * ih2
+        ru -= (fux[1:, :] - fux[:-1, :]) / h
+        ru -= (fuy[1:-1, 1:] - fuy[1:-1, :-1]) / h
+
+        rv = (vx[:-2, 1:-1] - 2.0 * vx[1:-1, 1:-1] + vx[2:, 1:-1]) + (
+            v[:, :-2] - 2.0 * v[:, 1:-1] + v[:, 2:])
+        rv *= nu * ih2
+        rv -= (fvy[:, 1:] - fvy[:, :-1]) / h
+        rv -= (fvx[1:, 1:-1] - fvx[:-1, 1:-1]) / h
 
         return ru, rv
 
