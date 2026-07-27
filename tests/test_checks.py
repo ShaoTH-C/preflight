@@ -33,6 +33,5 @@ def test_a_check_carries_its_threshold_and_source(c):
 def test_provisional_thresholds_are_declared_not_disguised():
     provisional = {c.id for c in CHECKS if c.ref.startswith("PROVISIONAL")}
     assert provisional == {
-        "resolution_body", "resolution_bl",
-        "domain_upstream", "domain_downstream", "statistics",
+        "resolution_body", "resolution_bl", "statistics",
     }, provisional

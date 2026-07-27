@@ -53,30 +53,40 @@ def _domain(spec):
     )
     yield Check(
         id="domain_upstream",
-        status=_band(spec.body.x / d, 8.0, 4.0, True),
+        status=_band(spec.body.x / d, 8.0, 6.0, True),
         measured=float(spec.body.x / d),
-        threshold=">=8 d ahead of the body",
-        note="the inlet must sit outside the body's upstream influence",
-        ref="PROVISIONAL",
+        threshold=">=8 d ahead of the body (>=6 marginal)",
+        note="the inlet must sit outside the body's upstream influence; moving it "
+             "from 4 d to 8 d moved Cd by 7.9% at Re=40, which is larger than any "
+             "other domain effect measured here",
+        ref="bench, Re=40 12 cells/d ly=16: Cd 1.788 at 4 d vs 1.646 at 8 d. Only "
+            "those two distances were tried, so 8 d is where it was measured, not "
+            "where it was shown to stop mattering",
     )
+    downstream = (dom.lx - spec.body.x) / d
     yield Check(
         id="domain_downstream",
-        status=_band((dom.lx - spec.body.x) / d, 15.0, 8.0, True),
-        measured=float((dom.lx - spec.body.x) / d),
-        threshold=">=15 d behind the body",
+        status=_band(downstream, 10.0, 8.0, True),
+        measured=float(downstream),
+        threshold=">=10 d behind the body (>=8 marginal)",
         note="a short tail lets the outflow condition reach back into the wake",
-        ref="PROVISIONAL",
+        ref="bench/converge.py length study, Re=100 16 cells/d: Cd 1.3830 / 1.3840 / "
+            "1.3839 at 10 / 14 / 22 d, flat past 14 d and within 0.07% at 10 d. "
+            "Steady Re=40 is looser still, 0.03% at 8 d",
     )
 
 
 def _numerics(max_cfl, max_div, diffusion_number, u_inf, d):
     yield Check(
         id="cfl",
-        status=_band(max_cfl, 0.5, 0.9, False),
+        status=_band(max_cfl, 0.5, 0.7, False),
         measured=float(max_cfl),
-        threshold="<=0.5 (<=0.9 marginal)",
-        note="measured over the run, not the value requested",
-        ref="explicit convective stability limit",
+        threshold="<=0.5 (<=0.7 marginal)",
+        note="measured over the run, not the value requested. The margin above 0.7 "
+             "is narrow: the solver blows up before it gets much past it",
+        ref="bench, Re=100 8 cells/d: stable at a measured 0.665 with Cd 0.27% off, "
+            "divergent two steps of cfl_target later. The marginal band used to end "
+            "at 0.9, which nothing could reach",
     )
     yield Check(
         id="diffusion_number",
@@ -201,10 +211,14 @@ def _leakage(leak_max, u_inf):
         id="body_leakage",
         status=_band(rel, 0.005, 0.02, False),
         measured=float(rel),
-        threshold="<=0.5% of u_inf left inside the body",
+        threshold="<=0.5% of u_inf left inside the body (<=2% marginal), which is "
+                  "about 0.2% and 0.8% of Cd",
         note="the projection puts back what the penalisation removed; "
-             "numerics.penalty_iters is the knob, eta is not",
-        ref="bench/ib.py",
+             "numerics.penalty_iters is the knob, eta is not. Cd bias runs at "
+             "0.4x the leak, so this is the one check that converts to an error "
+             "in the answer",
+        ref="bench/ib.py for the leak; the 0.4 factor from Cd bias against leak "
+            "over a 400x range of leak (ratio 0.34 to 0.43)",
     )
 
 
