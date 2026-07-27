@@ -1,0 +1,196 @@
+function fftInPlace(re: Float64Array, im: Float64Array): void {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      let t = re[i]; re[i] = re[j]; re[j] = t;
+      t = im[i]; im[i] = im[j]; im[j] = t;
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const half = len >> 1;
+    for (let k = 0; k < half; k++) {
+      const ang = (-2 * Math.PI * k) / len;
+      const wr = Math.cos(ang);
+      const wi = Math.sin(ang);
+      for (let i = 0; i < n; i += len) {
+        const ar = re[i + k];
+        const ai = im[i + k];
+        const br = re[i + k + half] * wr - im[i + k + half] * wi;
+        const bi = re[i + k + half] * wi + im[i + k + half] * wr;
+        re[i + k] = ar + br;
+        im[i + k] = ai + bi;
+        re[i + k + half] = ar - br;
+        im[i + k + half] = ai - bi;
+      }
+    }
+  }
+}
+
+function ifftInPlace(re: Float64Array, im: Float64Array): void {
+  const n = re.length;
+  for (let i = 0; i < n; i++) im[i] = -im[i];
+  fftInPlace(re, im);
+  for (let i = 0; i < n; i++) {
+    re[i] /= n;
+    im[i] = -im[i] / n;
+  }
+}
+
+function rfftPower(x: Float64Array): Float64Array {
+  const n = x.length;
+  const n2 = 2 * n;
+  const cr = new Float64Array(n);
+  const ci = new Float64Array(n);
+  for (let j = 0; j < n; j++) {
+    const ang = (Math.PI * ((j * j) % n2)) / n;
+    cr[j] = Math.cos(ang);
+    ci[j] = Math.sin(ang);
+  }
+
+  let m = 1;
+  while (m < n2) m <<= 1;
+  const ar = new Float64Array(m);
+  const ai = new Float64Array(m);
+  const br = new Float64Array(m);
+  const bi = new Float64Array(m);
+  for (let j = 0; j < n; j++) {
+    ar[j] = x[j] * cr[j];
+    ai[j] = -x[j] * ci[j];
+    br[j] = cr[j];
+    bi[j] = ci[j];
+    if (j > 0) {
+      br[m - j] = cr[j];
+      bi[m - j] = ci[j];
+    }
+  }
+  fftInPlace(ar, ai);
+  fftInPlace(br, bi);
+  for (let i = 0; i < m; i++) {
+    const r = ar[i] * br[i] - ai[i] * bi[i];
+    ai[i] = ar[i] * bi[i] + ai[i] * br[i];
+    ar[i] = r;
+  }
+  ifftInPlace(ar, ai);
+
+  const out = new Float64Array((n >> 1) + 1);
+  for (let k = 0; k < out.length; k++) {
+    const r = ar[k] * cr[k] + ai[k] * ci[k];
+    const i = ai[k] * cr[k] - ar[k] * ci[k];
+    out[k] = r * r + i * i;
+  }
+  return out;
+}
+
+function median(sorted: number[]): number {
+  const n = sorted.length;
+  const h = n >> 1;
+  return n % 2 ? sorted[h] : 0.5 * (sorted[h - 1] + sorted[h]);
+}
+
+export function strouhal(
+  t: ArrayLike<number>, cl: ArrayLike<number>, uInf = 1.0, d = 1.0,
+): [number | null, number] {
+  const n = cl.length;
+  if (n < 64) return [null, 0.0];
+
+  let ds = 0;
+  for (let i = 1; i < t.length; i++) ds += t[i] - t[i - 1];
+  const dt = ds / (t.length - 1);
+
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += cl[i];
+  mean /= n;
+
+  const sig = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    sig[i] = (cl[i] - mean) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1)));
+  }
+
+  const spec = rfftPower(sig);
+  spec[0] = 0.0;
+  let k = 0;
+  for (let i = 1; i < spec.length; i++) if (spec[i] > spec[k]) k = i;
+  if (k === 0 || k >= spec.length - 1) return [null, 0.0];
+
+  const a = spec[k - 1];
+  const b = spec[k];
+  const c = spec[k + 1];
+  const denom = a - 2 * b + c;
+  const shift = denom !== 0 ? (0.5 * (a - c)) / denom : 0.0;
+  const df = 1 / (n * dt);
+  const f = k * df + shift * df;
+
+  const pos: number[] = [];
+  for (let i = 0; i < spec.length; i++) if (spec[i] > 0) pos.push(spec[i]);
+  pos.sort((p, q) => p - q);
+  const med = pos.length ? median(pos) : 0.0;
+  const prom = med > 0 ? b / med : 0.0;
+  return [(f * d) / uInf, prom];
+}
+
+export function cyclesInWindow(
+  t: ArrayLike<number>, st: number | null, uInf = 1.0, d = 1.0,
+): number {
+  if (!st || st <= 0 || t.length < 2) return 0.0;
+  return ((t[t.length - 1] - t[0]) * st * uInf) / d;
+}
+
+export interface Summary {
+  cd_mean: number;
+  cd_rms: number;
+  cd_max: number;
+  cl_mean: number;
+  cl_rms: number;
+  cl_max: number;
+  st: number | null;
+  _prominence: number;
+  _cycles: number;
+}
+
+function stats(x: Float64Array): [number, number, number] {
+  let mean = 0;
+  for (let i = 0; i < x.length; i++) mean += x[i];
+  mean /= x.length;
+  let v = 0;
+  let max = -Infinity;
+  for (let i = 0; i < x.length; i++) {
+    v += (x[i] - mean) ** 2;
+    if (x[i] > max) max = x[i];
+  }
+  return [mean, Math.sqrt(v / x.length), max];
+}
+
+function pick(x: ArrayLike<number>, mask: ArrayLike<boolean>): Float64Array {
+  let n = 0;
+  for (let i = 0; i < mask.length; i++) if (mask[i]) n++;
+  const out = new Float64Array(n);
+  for (let i = 0, j = 0; i < mask.length; i++) if (mask[i]) out[j++] = x[i];
+  return out;
+}
+
+export function summarise(
+  t: ArrayLike<number>, cd: ArrayLike<number>, cl: ArrayLike<number>,
+  mask: ArrayLike<boolean>,
+): Summary | null {
+  const tw = pick(t, mask);
+  if (tw.length === 0) return null;
+  const cdw = pick(cd, mask);
+  const clw = pick(cl, mask);
+  const [cdMean, cdRms, cdMax] = stats(cdw);
+  const [clMean, clRms, clMax] = stats(clw);
+  const [st, prom] = strouhal(tw, clw);
+  return {
+    cd_mean: cdMean,
+    cd_rms: cdRms,
+    cd_max: cdMax,
+    cl_mean: clMean,
+    cl_rms: clRms,
+    cl_max: clMax,
+    st,
+    _prominence: prom,
+    _cycles: cyclesInWindow(tw, st),
+  };
+}
