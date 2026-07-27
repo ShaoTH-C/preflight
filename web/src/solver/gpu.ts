@@ -1,0 +1,311 @@
+import type { CaseSpec } from '@contract';
+import { cellSize, nu as specNu } from '@contract';
+import { axis, frontalHeight, volumeFraction } from '../geometry/shapes';
+import kernels from './kernels.wgsl?raw';
+
+const WG = 64;
+const TILE = 8;
+const STEP_STRIDE = 256; // minUniformBufferOffsetAlignment
+
+const ENTRIES = ['rhs', 'advance', 'outflow', 'penalise', 'reduceForce',
+  'divergence', 'correct'] as const;
+
+export interface StepSample {
+  t: number;
+  fx: number;
+  fy: number;
+}
+
+export class GpuSolver {
+  readonly spec: CaseSpec;
+  readonly nx: number;
+  readonly ny: number;
+  readonly h: number;
+  readonly dt: number;
+  readonly nu: number;
+  readonly hRef: number;
+  readonly errors: string[] = [];
+
+  t = 0;
+  steps = 0;
+  sorSweeps = 24;
+
+  private device: GPUDevice;
+  private pipes = new Map<string, GPUComputePipeline>();
+  private bind0!: GPUBindGroup;
+  private bindStep!: GPUBindGroup;
+  private buf: Record<string, GPUBuffer> = {};
+  private nU: number;
+  private nV: number;
+  private nP: number;
+  private nGroups: number;
+  private maxSteps: number;
+  private readForce!: GPUBuffer;
+  private readDiv!: GPUBuffer;
+
+  private constructor(device: GPUDevice, spec: CaseSpec, maxSteps: number) {
+    this.device = device;
+    this.spec = spec;
+    this.nx = spec.domain.nx;
+    this.ny = spec.domain.ny;
+    this.h = cellSize(spec);
+    this.nu = specNu(spec);
+    this.dt = spec.time.dt ?? pickDt(spec, this.h, this.nu);
+    this.hRef = frontalHeight(spec.body!);
+    this.maxSteps = maxSteps;
+
+    this.nU = (this.nx + 1) * this.ny;
+    this.nV = this.nx * (this.ny + 1);
+    this.nP = this.nx * this.ny;
+    this.nGroups = Math.ceil(Math.max(this.nU, this.nV) / WG);
+  }
+
+  static async create(spec: CaseSpec, maxSteps = 512): Promise<GpuSolver> {
+    if (spec.kind !== 'external') throw new Error('the gpu solver only does external cases');
+    const adapter = await navigator.gpu?.requestAdapter();
+    if (!adapter) throw new Error('no WebGPU adapter');
+    const device = await adapter.requestDevice();
+
+    const s = new GpuSolver(device, spec, maxSteps);
+    // Without this a validation error only shows up as zeros
+    device.addEventListener('uncapturederror', (e) => {
+      s.errors.push((e as GPUUncapturedErrorEvent).error.message);
+    });
+    device.pushErrorScope('validation');
+    s.build();
+    const err = await device.popErrorScope();
+    if (err) throw new Error(`setup: ${err.message}`);
+    return s;
+  }
+
+  private storage(n: number) {
+    return this.device.createBuffer({
+      size: Math.max(4, n * 4),
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+    });
+  }
+
+  private build() {
+    const { device, nx, ny, h, nU, nV, nP } = this;
+    const body = this.spec.body!;
+    const n = this.spec.numerics;
+
+    const xu = axis(nx + 1, h, true);
+    const yu = axis(ny, h, false);
+    const xv = axis(nx, h, false);
+    const yv = axis(ny + 1, h, true);
+
+    const chiU = volumeFraction(body, xu, yu, h);
+    const chiV = volumeFraction(body, xv, yv, h);
+
+    const coef = new Float32Array(nU + 2 * nV);
+    for (let k = 0; k < nU; k++) coef[k] = Math.exp((-chiU[k] * this.dt) / n.eta);
+    for (let k = 0; k < nV; k++) coef[nU + k] = Math.exp((-chiV[k] * this.dt) / n.eta);
+    for (let i = 0; i < nx; i++) {
+      for (let j = 0; j <= ny; j++) {
+        const r2 = (xv[i] - (body.x + body.d)) ** 2 + (yv[j] - body.y) ** 2;
+        coef[nU + nV + i * (ny + 1) + j] =
+          n.trigger_amp * this.spec.flow.u_inf * Math.exp(-r2 / (0.5 * body.d) ** 2);
+      }
+    }
+
+    const vel0 = new Float32Array(nU + nV);
+    vel0.fill(this.spec.flow.u_inf, 0, nU);
+
+    this.buf = {
+      vel: this.storage(nU + nV),
+      rhs: this.storage(nU + nV),
+      prev: this.storage(nU + nV),
+      coef: this.storage(nU + 2 * nV),
+      pres: this.storage(nP),
+      div: this.storage(nP),
+      acc: this.storage(this.nGroups * 2 + this.maxSteps * 2),
+    };
+    device.queue.writeBuffer(this.buf.vel, 0, vel0);
+    device.queue.writeBuffer(this.buf.coef, 0, coef);
+
+    const params = new ArrayBuffer(48);
+    new Uint32Array(params, 0, 2).set([nx, ny]);
+    new Float32Array(params, 8, 7).set([
+      h, this.dt, this.nu,
+      n.convection === 'blend' ? n.blend : n.convection === 'upwind' ? 1 : 0,
+      this.spec.flow.u_inf,
+      this.spec.flow.walls === 'noslip' ? -1 : 1,
+      1.85,
+    ]);
+    new Uint32Array(params, 36, 1).set([this.nGroups]);
+    this.buf.params = device.createBuffer({
+      size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(this.buf.params, 0, params);
+    this.buf.step = device.createBuffer({
+      size: this.maxSteps * STEP_STRIDE,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+
+    const module = device.createShaderModule({ code: kernels });
+    const rw = { type: 'storage' as const };
+    const ro = { type: 'read-only-storage' as const };
+    const layout0 = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: rw },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: rw },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: rw },
+        { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: ro },
+        { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: rw },
+        { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: rw },
+        { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: rw },
+      ],
+    });
+    const layout1 = device.createBindGroupLayout({
+      entries: [{
+        binding: 0, visibility: GPUShaderStage.COMPUTE,
+        buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 16 },
+      }],
+    });
+    const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout0, layout1] });
+
+    for (const entryPoint of ENTRIES) {
+      this.pipes.set(entryPoint, device.createComputePipeline({
+        layout: pipelineLayout, compute: { module, entryPoint },
+      }));
+    }
+    for (const parity of [0, 1]) {
+      this.pipes.set(`sor${parity}`, device.createComputePipeline({
+        layout: pipelineLayout,
+        compute: { module, entryPoint: 'sor', constants: { PARITY: parity } },
+      }));
+    }
+
+    const names = ['vel', 'rhs', 'prev', 'coef', 'pres', 'div', 'acc'];
+    this.bind0 = device.createBindGroup({
+      layout: layout0,
+      entries: [
+        { binding: 0, resource: { buffer: this.buf.params } },
+        ...names.map((name, k) => ({ binding: k + 1, resource: { buffer: this.buf[name] } })),
+      ],
+    });
+    this.bindStep = device.createBindGroup({
+      layout: layout1,
+      entries: [{ binding: 0, resource: { buffer: this.buf.step, size: 16 } }],
+    });
+
+    this.readForce = device.createBuffer({
+      size: this.maxSteps * 2 * 4,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    this.readDiv = device.createBuffer({
+      size: nP * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+  }
+
+  private pass(enc: GPUCommandEncoder, name: string, gx: number, gy: number, slot: number) {
+    const p = enc.beginComputePass();
+    p.setPipeline(this.pipes.get(name)!);
+    p.setBindGroup(0, this.bind0);
+    p.setBindGroup(1, this.bindStep, [slot * STEP_STRIDE]);
+    p.dispatchWorkgroups(gx, gy);
+    p.end();
+  }
+
+  async run(count: number): Promise<StepSample[]> {
+    if (count > this.maxSteps) throw new Error(`batch ${count} exceeds maxSteps ${this.maxSteps}`);
+    const { device, nx, ny } = this;
+    const n = this.spec.numerics;
+
+    const stepData = new ArrayBuffer(count * STEP_STRIDE);
+    for (let k = 0; k < count; k++) {
+      const view = new DataView(stepData, k * STEP_STRIDE, 16);
+      view.setUint32(0, k, true);
+      view.setFloat32(4, this.steps + k === 0 ? 0 : 1, true);
+      view.setFloat32(8, this.t + k * this.dt < n.trigger_t ? 1 : 0, true);
+    }
+    device.queue.writeBuffer(this.buf.step, 0, stepData);
+
+    const gx = Math.ceil((nx + 1) / TILE);
+    const gy = Math.ceil((ny + 1) / TILE);
+    const gj = Math.ceil(ny / WG);
+    const logOffset = this.nGroups * 2 * 4;
+    const velBytes = (this.nU + this.nV) * 4;
+
+    device.pushErrorScope('validation');
+    const enc = device.createCommandEncoder();
+    enc.clearBuffer(this.buf.acc, logOffset, count * 2 * 4);
+    for (let k = 0; k < count; k++) {
+      this.pass(enc, 'rhs', gx, gy, k);
+      this.pass(enc, 'advance', gx, gy, k);
+      enc.copyBufferToBuffer(this.buf.rhs, 0, this.buf.prev, 0, velBytes);
+      this.pass(enc, 'outflow', gj, 1, k);
+      for (let it = 0; it < n.penalty_iters; it++) {
+        this.pass(enc, 'penalise', this.nGroups, 1, k);
+        this.pass(enc, 'reduceForce', 1, 1, k);
+        this.pass(enc, 'divergence', gx, gy, k);
+        for (let s = 0; s < this.sorSweeps; s++) {
+          this.pass(enc, 'sor0', gx, gy, k);
+          this.pass(enc, 'sor1', gx, gy, k);
+        }
+        this.pass(enc, 'correct', gx, gy, k);
+      }
+    }
+    this.pass(enc, 'divergence', gx, gy, count - 1);
+    enc.copyBufferToBuffer(this.buf.acc, logOffset, this.readForce, 0, count * 2 * 4);
+    enc.copyBufferToBuffer(this.buf.div, 0, this.readDiv, 0, this.nP * 4);
+    device.queue.submit([enc.finish()]);
+    const err = await device.popErrorScope();
+    if (err) this.errors.push(err.message);
+
+    await this.readForce.mapAsync(GPUMapMode.READ, 0, count * 2 * 4);
+    const raw = new Float32Array(this.readForce.getMappedRange(0, count * 2 * 4)).slice();
+    this.readForce.unmap();
+
+    const out: StepSample[] = [];
+    for (let k = 0; k < count; k++) {
+      out.push({ t: this.t + (k + 1) * this.dt, fx: raw[2 * k], fy: raw[2 * k + 1] });
+    }
+    this.t += count * this.dt;
+    this.steps += count;
+    return out;
+  }
+
+  async maxDivergence(): Promise<number> {
+    await this.readDiv.mapAsync(GPUMapMode.READ);
+    const d = new Float32Array(this.readDiv.getMappedRange());
+    let m = 0;
+    for (const x of d) m = Math.max(m, Math.abs(x));
+    this.readDiv.unmap();
+    return m;
+  }
+
+  coefficients(fx: number, fy: number): [number, number] {
+    const q = 0.5 * this.spec.flow.u_inf ** 2 * this.hRef;
+    return [fx / q, fy / q];
+  }
+
+  async field(name: 'u' | 'v' | 'p'): Promise<Float32Array> {
+    const plan = {
+      u: [this.buf.vel, 0, this.nU],
+      v: [this.buf.vel, this.nU * 4, this.nV],
+      p: [this.buf.pres, 0, this.nP],
+    }[name] as [GPUBuffer, number, number];
+    const [src, offset, count] = plan;
+
+    const dst = this.device.createBuffer({
+      size: count * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(src, offset, dst, 0, count * 4);
+    this.device.queue.submit([enc.finish()]);
+    await dst.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(dst.getMappedRange()).slice();
+    dst.unmap();
+    dst.destroy();
+    return out;
+  }
+}
+
+export function pickDt(spec: CaseSpec, h: number, nu: number): number {
+  const conv = (spec.time.cfl_target * h) / (2 * spec.flow.u_inf);
+  const diff = (0.1 * h * h) / nu; // AB2 limit is 1/8
+  return Math.min(conv, diff);
+}
