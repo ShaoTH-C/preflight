@@ -3,6 +3,11 @@ import { bodies, cellSize, lRef, worst } from '@contract';
 import { contour } from './geometry/shapes';
 import { CYLINDER_3D_ONSET_RE, GHIA_CITE } from './refdata';
 
+// python pads the exponent to two digits
+function exponential(x: number): string {
+  return x.toExponential(2).replace(/e([+-])(\d)$/, 'e$10$2');
+}
+
 function band(
   value: number | null | undefined, ok: number, marginal: number, higherIsBetter: boolean,
 ): Check['status'] {
@@ -258,7 +263,7 @@ function physicsRegime(spec: CaseSpec): Check[] {
 function leakage(leakMax: number | null, leakMean: number | null, uInf: number): Check[] {
   let meanNote = '';
   if (leakMean !== null) {
-    meanNote = `; mean inside the body is ${(leakMean / uInf).toExponential(2)}`
+    meanNote = `; mean inside the body is ${exponential(leakMean / uInf)}`
       + ', the smoother of the two';
   }
   const rel = leakMax === null ? null : leakMax / uInf;

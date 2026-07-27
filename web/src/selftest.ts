@@ -44,6 +44,12 @@ const SPECS: Record<string, CaseSpec> = {
   E: cavity('E_cavity10001', 10001),
   F: external('F_circle190', 190, { lx: 64, ly: 40, nx: 1280, ny: 800 },
     { kind: 'circle', x: 8, y: 20, d: 2.0, angle_deg: 0 }),
+  // sits exactly on every band, so a moved band flips a status
+  EDGE: external('EDGE_re100', 100, { lx: 18, ly: 20, nx: 360, ny: 400 },
+    { kind: 'circle', x: 8, y: 10, d: 1.0, angle_deg: 0 }),
+  // just past every one of them
+  PAST: external('PAST_re100', 100, { lx: 17.8, ly: 19, nx: 356, ny: 380 },
+    { kind: 'circle', x: 7.9, y: 9.5, d: 0.995, angle_deg: 0 }),
 };
 
 function ramp(n: number, dt: number): Float64Array {
@@ -121,42 +127,82 @@ function wakeField(f: { nx: number; ny: number; h: number; zero: number; jref: n
   return u;
 }
 
+interface Args {
+  spec: string;
+  max_cfl?: number | null;
+  max_div?: number | null;
+  diffusion_number?: number;
+  area_raster?: number | null;
+  area_nominal?: number | null;
+  cycles?: number;
+  peak_fraction?: number;
+  steady?: boolean;
+  cd_pen?: number | null;
+  cd_cv?: number | null;
+  leak_max?: number | null;
+  leak_mean?: number | null;
+}
+
+const CASES: Record<string, Args> = {
+  A: { spec: 'A', max_cfl: 0.4, max_div: 1e-2, diffusion_number: 0.08,
+    cycles: 12.0, peak_fraction: 0.95, cd_pen: 1.35, cd_cv: 1.36 },
+  B: { spec: 'B', max_cfl: 0.7, max_div: 5e-2, diffusion_number: 0.11,
+    cycles: 3.0, peak_fraction: 0.10, cd_pen: 1.2, cd_cv: 1.5 },
+  C: { spec: 'C', max_cfl: 0.5, max_div: 5e-2, diffusion_number: 0.1,
+    steady: true, cd_pen: 1.0, cd_cv: null },
+  D: { spec: 'D', max_cfl: 0.45, max_div: 1e-11, diffusion_number: 0.09 },
+  E: { spec: 'E', max_cfl: 0.45, max_div: 1e-11, diffusion_number: 0.09 },
+  F: { spec: 'F', max_cfl: 0.3, max_div: 4e-10, diffusion_number: 0.125,
+    area_raster: 101, area_nominal: 100, leak_max: 0.005, leak_mean: 0.0012,
+    cycles: 10.0, peak_fraction: 0.40, cd_pen: 1.0, cd_cv: 1.05 },
+  // never sampled
+  G: { spec: 'A', max_cfl: null, max_div: null, diffusion_number: 0.08,
+    cycles: 0.0, peak_fraction: 0.0, cd_pen: null, cd_cv: null },
+  // blew up
+  H: { spec: 'A', max_cfl: Infinity, max_div: NaN, diffusion_number: 0.05,
+    cycles: NaN, peak_fraction: 0.95, cd_pen: 1.35, cd_cv: 1.36 },
+  I: { spec: 'A', max_cfl: 0.4, max_div: 1.5e-5, diffusion_number: 0.08,
+    cycles: 12.0, peak_fraction: 0.95, cd_pen: 1.35, cd_cv: 1.36 },
+  EDGE_OK: { spec: 'EDGE', max_cfl: 0.5, max_div: 1e-2, diffusion_number: 0.1,
+    area_raster: 101, area_nominal: 100, leak_max: 0.005, leak_mean: 0.001,
+    cycles: 10.0, peak_fraction: 0.80, cd_pen: 1.0, cd_cv: 1.05 },
+  EDGE_MARGINAL: { spec: 'EDGE', max_cfl: 0.7, max_div: 5e-2, diffusion_number: 0.125,
+    area_raster: 105, area_nominal: 100, leak_max: 0.02, leak_mean: 0.001,
+    cycles: 4.0, peak_fraction: 0.40, cd_pen: 1.0, cd_cv: 1.15 },
+  EDGE_PAST: { spec: 'PAST', max_cfl: 0.51, max_div: 1.01e-2, diffusion_number: 0.1005,
+    area_raster: 101.1, area_nominal: 100, leak_max: 0.00505, leak_mean: 0.001,
+    cycles: 9.9, peak_fraction: 0.79, cd_pen: 1.0, cd_cv: 1.051 },
+};
+
+function run(a: Args) {
+  return assess({
+    spec: SPECS[a.spec],
+    maxCfl: a.max_cfl ?? null,
+    maxDiv: a.max_div ?? null,
+    diffusionNumber: a.diffusion_number ?? 0,
+    areaRaster: a.area_raster ?? null,
+    areaNominal: a.area_nominal ?? null,
+    cycles: a.cycles ?? 0,
+    peakFraction: a.peak_fraction ?? 0,
+    steady: a.steady ?? false,
+    cdPen: a.cd_pen ?? null,
+    cdCv: a.cd_cv ?? null,
+    leakMax: a.leak_max ?? null,
+    leakMean: a.leak_mean ?? null,
+  });
+}
+
 export function selfTest() {
   const sig = signals();
   const hist = history();
 
-  const validity = {
-    A: assess({
-      spec: SPECS.A, maxCfl: 0.4, maxDiv: 1e-2, diffusionNumber: 0.08,
-      cycles: 12.0, peakFraction: 0.95, cdPen: 1.35, cdCv: 1.36,
-    }),
-    B: assess({
-      spec: SPECS.B, maxCfl: 0.7, maxDiv: 5e-2, diffusionNumber: 0.11,
-      cycles: 3.0, peakFraction: 0.10, cdPen: 1.2, cdCv: 1.5,
-    }),
-    C: assess({
-      spec: SPECS.C, maxCfl: 0.5, maxDiv: 5e-2, diffusionNumber: 0.1,
-      steady: true, cdPen: 1.0, cdCv: null,
-    }),
-    D: assess({ spec: SPECS.D, maxCfl: 0.45, maxDiv: 1e-11, diffusionNumber: 0.09 }),
-    E: assess({ spec: SPECS.E, maxCfl: 0.45, maxDiv: 1e-11, diffusionNumber: 0.09 }),
-    F: assess({
-      spec: SPECS.F, maxCfl: 0.3, maxDiv: 4e-10, diffusionNumber: 0.125,
-      areaRaster: 101, areaNominal: 100, leakMax: 0.005,
-      cycles: 10.0, peakFraction: 0.40, cdPen: 1.0, cdCv: 1.05,
-    }),
-    G: assess({
-      spec: SPECS.A, maxCfl: Infinity, maxDiv: NaN, diffusionNumber: 0.05,
-      cycles: NaN, peakFraction: 0.95, cdPen: 1.35, cdCv: 1.36,
-    }),
-    H: assess({
-      spec: SPECS.A, maxCfl: 0.4, maxDiv: 1.5e-5, diffusionNumber: 0.08,
-      cycles: 12.0, peakFraction: 0.95, cdPen: 1.35, cdCv: 1.36,
-    }),
-  };
+  const validity = Object.fromEntries(
+    Object.entries(CASES).map(([k, a]) => [k, run(a)]),
+  );
 
   return {
     specs: SPECS,
+    cases: CASES,
     signals: Object.fromEntries(
       Object.entries(sig).map(([k, v]) => [k, Array.from(v)]),
     ),
