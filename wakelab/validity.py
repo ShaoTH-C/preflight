@@ -21,6 +21,10 @@ def _band(value, ok, marginal, higher_is_better):
     return "MARGINAL" if value <= marginal else "INVALID"
 
 
+def _measured(value):
+    return None if value is None else float(value)
+
+
 def _resolution(spec, h):
     from wakelab import geometry
 
@@ -96,7 +100,7 @@ def _numerics(max_cfl, max_div, diffusion_number, u_inf, d):
     yield Check(
         id="cfl",
         status=_band(max_cfl, 0.5, 0.7, False),
-        measured=float(max_cfl),
+        measured=_measured(max_cfl),
         threshold="<=0.5 (<=0.7 marginal)",
         note="measured over the run, not the value requested. The margin above 0.7 "
              "is narrow: the solver blows up before it gets much past it",
@@ -107,16 +111,16 @@ def _numerics(max_cfl, max_div, diffusion_number, u_inf, d):
     yield Check(
         id="diffusion_number",
         status=_band(diffusion_number, 0.1, 0.125, False),
-        measured=float(diffusion_number),
+        measured=_measured(diffusion_number),
         threshold="nu*dt/h^2 <= 0.1 (hard limit 0.125)",
         note="AB2 with explicit diffusion; crossing 0.125 does not degrade, it diverges",
         ref="AB2 real-axis stability interval (-1,0) with lambda_max = 8/h^2",
     )
-    scaled = max_div * d / u_inf
+    scaled = None if max_div is None else max_div * d / u_inf
     yield Check(
         id="divergence",
         status=_band(scaled, 1e-9, 1e-6, False),
-        measured=float(scaled),
+        measured=_measured(scaled),
         threshold="<=1e-9 d/u after projection",
         note="the transform solver is direct, so anything large here is a bug not a tolerance",
         ref="own discretisation",
@@ -149,7 +153,7 @@ def _statistics(cycles, peak_fraction, steady):
     yield Check(
         id="statistics",
         status=_band(cycles, 10.0, 4.0, True),
-        measured=float(cycles),
+        measured=_measured(cycles),
         threshold=">=10 shedding cycles inside the averaging window",
         note="a short window aliases the mean as much as the frequency",
         ref="PROVISIONAL",
@@ -157,7 +161,7 @@ def _statistics(cycles, peak_fraction, steady):
     yield Check(
         id="shedding_peak",
         status=_band(peak_fraction, 0.80, 0.40, True),
-        measured=float(peak_fraction),
+        measured=_measured(peak_fraction),
         threshold="peak and its two neighbours hold >=80% of the lift spectrum "
                   "(>=40% marginal)",
         note="says the reported St is not the argmax of noise, and nothing more: "
