@@ -1,5 +1,5 @@
 import type { CaseSpec } from '@contract';
-import { DEFAULT_NUMERICS } from '@contract';
+import { DEFAULT_NUMERICS, SCHEMA_VERSION } from '@contract';
 import { assess } from './validity';
 import { cyclesInWindow, recirculationLength, strouhal, summarise } from './analysis';
 
@@ -16,7 +16,7 @@ function external(
     time: { t_end: 60.0, t_stats_start: 20.0, dt: null, cfl_target: 0.4 },
     body: { ...body, naca: null, points: null },
     numerics: DEFAULT_NUMERICS,
-    version: 1,
+    version: SCHEMA_VERSION,
   };
 }
 
@@ -29,7 +29,7 @@ function cavity(name: string, re: number): CaseSpec {
     time: { t_end: 30.0, t_stats_start: 20.0, dt: null, cfl_target: 0.4 },
     body: null,
     numerics: DEFAULT_NUMERICS,
-    version: 1,
+    version: SCHEMA_VERSION,
   };
 }
 
