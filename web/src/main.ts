@@ -379,7 +379,6 @@ async function rebuild() {
       return;
     }
     rig = next;
-    window.wakelabReady = true;
     next.solver.sorSweeps = controls.settings.sorSweeps;
 
     // before destroy(), a dead device reads back zeros
@@ -399,6 +398,8 @@ async function rebuild() {
     await collectStats();
     if (mine !== generation) return;
     refresh();
+    // headless tools wait for this
+    window.wakelabReady = true;
     if (running) void frame();
   } catch (e) {
     view.clear();

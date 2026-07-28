@@ -320,7 +320,11 @@ export class Panel {
     const hide = d.perBody === null;
     this.perBodyTable.hidden = hide;
     this.perBodyNote.hidden = hide;
-    if (!d.perBody) return;
+    if (!d.perBody) {
+      body(this.perBodyTable).replaceChildren();
+      this.perBodyNote.textContent = '';
+      return;
+    }
     body(this.perBodyTable).replaceChildren(...d.perBody.map((r) => {
       const s = r.stats;
       const sym = r.refKind === 'chord' ? 'c' : 'H';

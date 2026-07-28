@@ -47,10 +47,10 @@ a { color: #06c; text-decoration: underline; }
 }
 
 .ctl { margin-bottom: 7px; overflow: hidden; }
-.ctl label { color: #777; }
+.ctl label { color: #767676; }
 .ctl .val { float: right; }
 .ctl input[type=range] { width: 100%; display: block; clear: both; }
-.ctl.off { color: #777; }
+.ctl.off { color: #767676; }
 
 .side select,
 .side input[type=text] { width: 100%; font: inherit; }
@@ -58,7 +58,7 @@ a { color: #06c; text-decoration: underline; }
 .side input[type=text].bad { color: #c00; }
 
 .airfoil { margin-bottom: 7px; }
-.airfoil label { display: block; color: #777; }
+.airfoil label { display: block; color: #767676; }
 .airfoil textarea {
   width: 100%;
   font: 12px/1.4 var(--mono);
@@ -81,13 +81,13 @@ a { color: #06c; text-decoration: underline; }
   border-bottom: 1px solid #ccc;
 }
 
-.hint { color: #777; margin: 2px 0 0; }
+.hint { color: #767676; margin: 2px 0 0; }
 .hint.bad { color: #c00; }
 
 .derived {
   font: 12.5px/1.5 var(--mono);
   white-space: pre;
-  color: #777;
+  color: #767676;
   margin-top: 12px;
 }
 
@@ -121,9 +121,9 @@ a { color: #06c; text-decoration: underline; }
   background: #fff;
 }
 
-.meta { color: #777; margin: 4px 0; }
+.meta { color: #767676; margin: 4px 0; }
 .meta a { margin-right: 10px; }
-.note { color: #777; margin: 6px 0 0; max-width: 68ch; }
+.note { color: #767676; margin: 6px 0 0; max-width: 68ch; }
 
 #status[data-error="1"] { color: #c00; }
 
@@ -155,8 +155,8 @@ td.num {
 td.name { white-space: nowrap; }
 td.result { font-weight: bold; }
 .err { color: #c00; }
-.dim { color: #777; }
-td .sub { display: block; color: #777; margin-top: 2px; }
+.dim { color: #767676; }
+td .sub { display: block; color: #767676; margin-top: 2px; }
 
 pre {
   font: 12.5px/1.5 var(--mono);

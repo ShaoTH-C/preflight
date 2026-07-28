@@ -71,6 +71,7 @@ const DISC_THICKNESS = 0.1;
 // momentum theory takes the root of 1 - ct
 const CT_M_MAX = 0.95;
 
+// 4 sweeps blow up at t = 0.46 at Re=100 on 72x48
 export const SOR_DIVERGES_BELOW = 8;
 
 const UPSTREAM_FRACTION = 0.3;
@@ -293,7 +294,7 @@ function fromQuery(): Settings {
       angleDeg: num('tangle', -2, -20, 20),
     });
   }
-  if (q.get('disc') === '1' && s.disks.length === 0) {
+  if (q.get('disc') === '1') {
     s.disks.push({
       ctM: num('dct', 0.6, 0, CT_M_MAX),
       span: num('dspan', 1, RANGE.span[0], RANGE.span[1]),
@@ -324,11 +325,17 @@ interface Row {
   note: HTMLParagraphElement;
 }
 
+let controlId = 0;
+
 function row(host: HTMLElement, label: string, control: HTMLElement): Row {
   const root = el('div', 'ctl');
   const note = el('p', 'hint');
   note.hidden = true;
-  root.append(el('span', 'val'), el('label', undefined, label), control, note);
+  // otherwise a screen reader finds no name
+  if (!control.id) control.id = `ctl-${(controlId += 1)}`;
+  const tag = el('label', undefined, label);
+  tag.htmlFor = control.id;
+  root.append(el('span', 'val'), tag, control, note);
   host.append(root);
   return { root, readout: root.querySelector('.val')!, note };
 }
@@ -571,6 +578,7 @@ export class Controls {
     const h = el('h4', undefined, title);
     if (onRemove) {
       const b = el('button', undefined, 'remove');
+      b.setAttribute('aria-label', `remove ${title}`);
       b.onclick = onRemove;
       h.append(b);
     }
