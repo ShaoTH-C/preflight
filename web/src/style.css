@@ -174,3 +174,13 @@ pre {
   padding: 10px;
   margin: 12px 0;
 }
+
+.advice {
+  border: 1px solid #999;
+  padding: 8px 10px;
+  margin: 10px 0;
+  max-width: 68ch;
+}
+
+.advice b { display: block; }
+.advice p { margin: 5px 0 0; color: #767676; }

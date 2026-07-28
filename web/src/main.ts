@@ -8,6 +8,8 @@ import type { Chi } from './solver/render';
 import { assess } from './validity';
 import { FieldView } from './ui/canvas';
 import { Controls, SOR_DIVERGES_BELOW, autostart, buildSpec } from './ui/controls';
+import { showDevice } from './ui/device';
+import { advanceText, duration, untilOpen } from './ui/pace';
 import { Panel } from './ui/panel';
 import type { PerBodyRow } from './ui/panel';
 import { Series, bodyStats, stats } from './ui/series';
@@ -51,6 +53,7 @@ const pick = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 const canvas = pick<HTMLCanvasElement>('field');
 const legend = pick('legend');
 const statusEl = pick('status');
+const deviceEl = pick('device');
 const rawEl = pick('raw');
 const dlTxt = pick<HTMLAnchorElement>('dl-txt');
 const dlCsv = pick<HTMLAnchorElement>('dl-csv');
@@ -128,10 +131,14 @@ function status() {
     statusEl.textContent = 'building';
     return;
   }
+  const advance = stepsPerSecond * s.dt;
+  const wait = untilOpen(s.t, s.spec.time.t_stats_start, running ? advance : 0);
   statusEl.textContent = `t = ${s.t.toFixed(3)} · step ${s.steps}`
-    + ` · ${stepsPerSecond > 0 ? `${stepsPerSecond.toFixed(0)} steps/s` : 'idle'}`
+    + ` · ${stepsPerSecond > 0 ? `${stepsPerSecond.toFixed(0)} steps/s, ${advanceText(advance)}`
+      : 'idle'}`
+    + (wait === null ? '' : ` · window opens in about ${duration(wait)}`)
     + ` · ${running ? 'running' : 'paused'}`
-    + (rig ? ` · on ${rig.solver.adapterName}` : '');
+    + ` · on ${s.adapterName}`;
 }
 
 function rawReport(summary: ReturnType<typeof stats>): string {
@@ -180,6 +187,9 @@ function rawReport(summary: ReturnType<typeof stats>): string {
     '',
     `${pad('step')}${solver.steps}`,
     `${pad('t')}${solver.t.toFixed(4)} d/u`,
+    `${pad('rate')}${stepsPerSecond > 0
+      ? `${stepsPerSecond.toFixed(0)} steps/s, ${advanceText(stepsPerSecond * solver.dt)}`
+      : 'not measured yet'}`,
     `${pad('max cfl')}${maxCfl === null ? 'not sampled yet' : maxCfl.toFixed(4)}`,
     `${pad('max |div u|')}${maxDiv === null ? 'not sampled yet' : maxDiv.toExponential(4)}`,
     `${pad('body leak')}${leakMax === null
@@ -268,6 +278,9 @@ function refresh() {
     t: solver.t,
     maxDiv,
     maxCfl,
+    advance: stepsPerSecond * solver.dt,
+    stepsPerSecond,
+    running,
     triggerT: solver.spec.numerics.trigger_t,
     refKind: solver.spec.body ? refKind(solver.spec.body) : null,
     refLength: solver.hRef,
@@ -368,6 +381,7 @@ async function rebuild() {
   stepsPerSecond = 0;
   const previous = rig;
   rig = null;
+  showDevice(deviceEl, '');
   status();
   // a running batch still maps the buffers destroy() frees
   await loop;
@@ -382,6 +396,7 @@ async function rebuild() {
     }
     rig = next;
     next.solver.sorSweeps = controls.settings.sorSweeps;
+    showDevice(deviceEl, next.solver.adapterName);
 
     // before destroy(), a dead device reads back zeros
     view.setSpec(spec, next.solver.handles(), next.chi);

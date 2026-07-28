@@ -1,5 +1,6 @@
 import type { Check, Status, Validity } from '@contract';
 import { worst } from '@contract';
+import { advanceText, duration, untilOpen } from './pace';
 import { LIMIT_CYCLE_EXCURSION } from './series';
 import type { BodyStats, Series, Stats } from './series';
 
@@ -18,6 +19,10 @@ export interface PanelData {
   t: number;
   maxDiv: number | null;
   maxCfl: number | null;
+  // simulated time per wall second
+  advance: number;
+  stepsPerSecond: number;
+  running: boolean;
   triggerT: number;
   refKind: 'frontal' | 'chord' | null;
   refLength: number;
@@ -204,11 +209,25 @@ export class Panel {
     }
 
     const unmeasured = 'not sampled yet';
+    const wait = untilOpen(d.t, d.tStatsStart, d.running ? d.advance : 0);
     const rows = [
       rowOf(['max |div u|', d.maxDiv === null ? unmeasured : num(d.maxDiv),
         statusCell(residual?.status ?? 'UNVALIDATED')], ['name', 'num']),
       rowOf(['max CFL', d.maxCfl === null ? unmeasured : num(d.maxCfl),
         statusCell(cfl?.status ?? 'UNVALIDATED')], ['name', 'num']),
+      rowOf([
+        'advance rate',
+        d.advance > 0 ? advanceText(d.advance) : unmeasured,
+        el('td', 'dim', d.advance <= 0 ? ''
+          : `${d.stepsPerSecond.toFixed(0)} steps/s, an exponential mean over recent batches`
+            + (d.running ? '' : ', from when this last ran')),
+      ], ['name', 'num']),
+      ...(wait === null ? [] : [rowOf([
+        'window opens in',
+        `about ${duration(wait)}`,
+        el('td', 'dim', 'an estimate at the current rate, which the case is free to change:'
+          + ` t = ${num(d.t)} of ${num(d.tStatsStart)}`),
+      ], ['name', 'num'])]),
       rowOf([
         'averaging window',
         s ? `t ${num(s.tFrom)} to ${num(s.tTo)}` : `opens at t = ${num(d.tStatsStart)}`,
