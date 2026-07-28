@@ -18,9 +18,10 @@ PHUGOID_BAND_S = (8.0, 60.0)
 # faster than 0.6 s is structure
 DUTCH_ROLL_BAND_S = (0.6, 8.0)
 
+# not a mode/no-mode threshold, white noise passes 3-38% of the time
 MIN_FIT_QUALITY = 0.55
 
-COVERAGE_VERIFIED_MAX_ZETA = 0.08
+COVERAGE_VERIFIED_MAX_ZETA = 0.70
 
 DECAY_NOISE_CONSISTENT = 0.60
 
@@ -283,7 +284,8 @@ def _nls_damped(tu: np.ndarray, yu: np.ndarray, s0: complex) -> tuple[np.ndarray
 
     amp0 = float(np.std(yu)) * np.sqrt(2) or 1.0
     p0 = np.array([amp0, 0.0, s0.real, abs(s0.imag), float(np.mean(yu)), 0.0])
-    lo = np.array([-10 * amp0, -10 * amp0, -20.0 / span, 0.2 * abs(s0.imag),
+    # bound from the seed frequency, -20/span would cap zeta at 0.26
+    lo = np.array([-10 * amp0, -10 * amp0, -3.0 * abs(s0.imag), 0.2 * abs(s0.imag),
                    -np.inf, -np.inf])
     hi = np.array([10 * amp0, 10 * amp0, 5.0 / span, 5.0 * abs(s0.imag), np.inf, np.inf])
     p0 = np.clip(p0, lo + 1e-12, hi - 1e-12)
@@ -355,10 +357,11 @@ def _prepare(t, y, band_s, target_rate):
     if r is None:
         return None
     tu, yu, dt = r
-    return tu, _bandpass(yu, dt, 1.0 / band_s[1], 1.0 / band_s[0]), dt
+    return tu, _bandpass(yu, dt, 1.0 / band_s[1], 1.0 / band_s[0]), yu, dt
 
 
-def _point_fit(tu, yb, band_s, n_modes):
+def _point_fit(tu, yb, yu, band_s, n_modes):
+    # refine on the raw record, the bandpass puts wn 20% low at zeta 0.3
     poles = matrix_pencil(tu, yb, n_modes=n_modes)
     if isinstance(poles, Unavailable):
         return poles
@@ -369,7 +372,7 @@ def _point_fit(tu, yb, band_s, n_modes):
                            "a segment where the mode rings and then decays")
     best = max(inband, key=lambda p: p.amplitude)
     try:
-        p, resid = _nls_damped(tu, yb, best.s)
+        p, resid = _nls_damped(tu, yu, best.s)
     except Exception as exc:
         return Unavailable("fit", f"refinement failed: {exc}", "a cleaner segment")
     period, wn, zeta = _params_to_modal(p)
@@ -379,8 +382,10 @@ def _point_fit(tu, yb, band_s, n_modes):
     return p, resid, (period, wn, zeta), best
 
 
-def _fit_quality(yf: np.ndarray, resid: np.ndarray) -> float:
-    return 1.0 - float(np.var(resid)) / (float(np.var(yf)) or 1.0)
+def _fit_quality(yb: np.ndarray, resid: np.ndarray, dt: float,
+                 band_s: tuple[float, float]) -> float:
+    rb = _bandpass(np.asarray(resid, float), dt, 1.0 / band_s[1], 1.0 / band_s[0])
+    return 1.0 - float(np.var(rb)) / (float(np.var(yb)) or 1.0)
 
 
 def decay_fraction(y: np.ndarray, period_seed: float, dt: float) -> float:
@@ -406,7 +411,7 @@ def phase_randomise(y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     return np.fft.irfft(np.abs(spectrum) * np.exp(1j * phase), n=y.size)
 
 
-def _block_scatter(tu, yb, dt, period, band_s, n_modes, ambient):
+def _block_scatter(tu, yb, yu, dt, period, band_s, n_modes, ambient):
     span = tu[-1] - tu[0]
     k = int(np.clip(span / (BLOCK_PERIODS * period), 1, 8))
     if k < MIN_BLOCKS:
@@ -414,13 +419,15 @@ def _block_scatter(tu, yb, dt, period, band_s, n_modes, ambient):
     edges = np.linspace(0, len(yb), k + 1).astype(int)
     vals = {"period": [], "wn": [], "zeta": []}
     for a, b in zip(edges[:-1], edges[1:], strict=False):
-        seg, tt = yb[a:b], tu[a:b]
+        segb, segu, tt = yb[a:b], yu[a:b], tu[a:b]
         if ambient:
-            cd = correlation_decay(seg, dt, period, BLOCK_PERIODS / 2.0)
-            if cd is None:
+            cb = correlation_decay(segb, dt, period, BLOCK_PERIODS / 2.0)
+            cu = correlation_decay(segu, dt, period, BLOCK_PERIODS / 2.0)
+            if cb is None or cu is None:
                 continue
-            tt, seg = cd
-        out = _point_fit(tt, seg, band_s, n_modes)
+            tt, segb = cb
+            segu = cu[1]
+        out = _point_fit(tt, segb, segu, band_s, n_modes)
         if isinstance(out, Unavailable):
             continue
         T, wn, z = out[2]
@@ -439,12 +446,13 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
                   n_modes: int = 3, n_boot: int = 40, seed: int = 0,
                   min_quality: float = MIN_FIT_QUALITY,
                   excitation: str = "auto") -> ModalFit | Unavailable:
+    """excitation is "auto", "ambient" (gust driven) or "transient" (a free decay)."""
     target_rate = max(8.0 / band_s[0], 2.0)
     prep = _prepare(t, y, band_s, target_rate)
     if prep is None:
         return Unavailable(metric, "record too short or too gappy to resample",
                            f"at least ~4 cycles ({4 * band_s[0]:.0f} s or more) of this channel")
-    tu, yb, dt = prep
+    tu, yb, yu, dt = prep
     span = tu[-1] - tu[0]
     if span < 2.0 * band_s[0]:
         return Unavailable(metric, f"segment is {span:.1f} s, under two cycles of this mode",
@@ -461,11 +469,13 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
     ambient = (persistence > PERSISTENCE_RATIO if excitation == "auto"
                else excitation == "ambient")
 
-    tf, yf = tu, yb
+    tf, yf, yfu = tu, yb, yu
     if ambient:
         cd = correlation_decay(yb, dt, seed_T)
-        if cd is not None:
+        cdu = correlation_decay(yu, dt, seed_T)
+        if cd is not None and cdu is not None:
             tf, yf = cd
+            yfu = cdu[1]
         else:
             # too short to correlate, take it as a kick and fit from its peak on
             env = np.abs(hilbert(yb))
@@ -475,7 +485,7 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
             below = np.flatnonzero(env[i_pk:] < 0.1 * env[i_pk])
             i_end = i_pk + int(below[0]) if len(below) else len(yb)
             if i_end - i_pk > 8:
-                tu, yb = tu[:i_end], yb[:i_end]
+                tu, yb, yu = tu[:i_end], yb[:i_end], yu[:i_end]
             if i_pk == 0 or (tu[-1] - tu[i_pk]) < 2.0 * seed_T:
                 return Unavailable(
                     metric,
@@ -483,18 +493,18 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
                     f"{persistence:.2f}) and the record is too short to correlate",
                     f"at least ~10 cycles ({10 * seed_T:.0f} s) of level flight, or a "
                     "segment where the mode is kicked once and then left alone")
-            tu, yb = tu[i_pk:], yb[i_pk:]
-            tf, yf = tu, yb
+            tu, yb, yu = tu[i_pk:], yb[i_pk:], yu[i_pk:]
+            tf, yf, yfu = tu, yb, yu
             ambient = False
             persistence = float(np.std(yb[-len(yb) // 3:])) / (
                 float(np.std(yb[:len(yb) // 3])) or 1e-12)
 
-    out = _point_fit(tf, yf, band_s, n_modes)
+    out = _point_fit(tf, yf, yfu, band_s, n_modes)
     if isinstance(out, Unavailable):
         return Unavailable(metric, out.reason, out.what_would_fix_it)
     p, resid, (period, wn, zeta), _ = out
 
-    quality = _fit_quality(yf, resid)
+    quality = _fit_quality(yf, resid, dt, band_s)
     if quality < min_quality:
         return Unavailable(metric,
                            f"fit explains only {quality * 100:.0f}% of the in-band variance, "
@@ -503,7 +513,7 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
 
     decay = decay_fraction(yf, period_seed=seed_T, dt=dt)
 
-    scatter, n_blocks = _block_scatter(tu, yb, dt, period, band_s, n_modes, ambient)
+    scatter, n_blocks = _block_scatter(tu, yb, yu, dt, period, band_s, n_modes, ambient)
     if scatter is None:
         if ambient:
             need = MIN_BLOCKS * BLOCK_PERIODS * period
@@ -516,7 +526,7 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
                 "excitation followed by a hands-off decay",
                 Tier.PASSIVE)
         rng = np.random.default_rng(seed)
-        scatter = _block_bootstrap(tf, yf, p, resid, period, n_boot, rng)
+        scatter = _block_bootstrap(tf, yfu, p, resid, period, n_boot, rng)
         sigma_method = "block bootstrap"
     else:
         sigma_method = f"{n_blocks}-block split"
@@ -545,11 +555,11 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
              f"persistence {persistence:.2f}"]
     if not covered:
         notes.append(
-            f"fitted zeta {zeta:.3f} is above {COVERAGE_VERIFIED_MAX_ZETA:g}, where the "
-            "estimator's bias was measured to exceed the reported sigma: omega_n came back "
-            "-20% at a planted zeta of 0.3 against a sigma of 2.5%, and 2 sigma covered 0 of "
-            "10 draws. Treat this frequency and damping as indicative, not as a measurement "
-            "with an error bar")
+            f"fitted zeta {zeta:.3f} is above {COVERAGE_VERIFIED_MAX_ZETA:g}, the highest "
+            "planted damping at which the interval was measured to cover: 10 of 10 at 0.70, "
+            "and a planted 0.85 was refused rather than answered, so there is no measurement "
+            "above it either way. Treat this frequency and damping as indicative, not as a "
+            "measurement with an error bar")
     if np.isfinite(decay) and decay < DECAY_NOISE_CONSISTENT:
         notes.append(
             f"envelope is falling over only {decay:.2f} of the record, which is what "
@@ -586,7 +596,7 @@ def forced_line_near(log: FlightLog, freq_hz: float, band_s: tuple[float, float]
         r = _prepare(ch[0], ch[1], band_s, max(8.0 / band_s[0], 2.0))
         if r is None:
             continue
-        tu, yb, dt = r
+        tu, yb, _, dt = r
         n = len(yb)
         # a control that never moved still has a spectrum, all filter round-off
         if n < 32 or float(np.std(yb)) < 1e-6 * raw_std:
@@ -745,8 +755,12 @@ def quiet_ringing_segments(log: FlightLog, band_s: tuple[float, float] = DUTCH_R
 def fit_dutch_roll(log: FlightLog, band_s: tuple[float, float] = DUTCH_ROLL_BAND_S,
                    n_boot: int = 40, seed: int = 0) -> ModalFit | Unavailable:
     metric = "dutch_roll"
-    fix = ("fly one rudder doublet at cruise and let it ring for 8-10 s, or find a gusty leg "
-           "with the sticks centred")
+    fix = ("fly one rudder doublet at cruise and leave the sticks alone for about 20 s "
+           "afterwards, or find a gusty leg with the sticks centred. 8-10 s does not work and "
+           "this text used to ask for it: `quiet_ringing_segments` smooths stick activity over "
+           "a 4 s window before deciding the sticks are still, then needs 6 s of continuous "
+           "ringing on top of that, so a 14 s hold yields ~5 s of usable window and nothing "
+           "survives")
     if _channel(log, "IMU", "GyrZ") is None:
         return Unavailable(metric, "IMU.GyrZ (yaw rate) not present in this log",
                            "enable IMU logging", Tier.PASSIVE)

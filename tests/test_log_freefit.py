@@ -43,39 +43,53 @@ def test_a_lightly_damped_planted_decay_comes_back_at_the_right_frequency():
 
 
 def test_the_interval_covers_where_coverage_was_verified_and_says_so_where_it_was_not():
-    covered = flagged = n = 0
-    for seed in range(10):
-        r = fit_free_mode(*damped(0.03, snr_db=12, seed=seed), band_s=BAND, metric="probe",
+    for zeta in (0.03, 0.30):
+        covered = n = 0
+        for seed in range(10):
+            r = fit_free_mode(*damped(zeta, snr_db=12, seed=seed), band_s=BAND,
+                              metric="probe", seed=seed)
+            if isinstance(r, Unavailable):
+                continue
+            n += 1
+            lo, hi = r.wn.interval(2.0)
+            covered += lo <= WN <= hi
+        assert n >= 8 and covered >= n - 1, (
+            f"only {covered}/{n} intervals covered omega_n at zeta {zeta}")
+
+    flagged = n = 0
+    for seed in range(6):
+        r = fit_free_mode(*damped(0.75, snr_db=12, seed=seed), band_s=BAND, metric="probe",
                           seed=seed)
         if isinstance(r, Unavailable):
             continue
         n += 1
-        lo, hi = r.wn.interval(2.0)
-        covered += lo <= WN <= hi
-    assert n >= 8 and covered >= n - 1, f"only {covered}/{n} intervals covered omega_n"
-
-    for seed in range(6):
-        r = fit_free_mode(*damped(0.30, snr_db=12, seed=seed), band_s=BAND, metric="probe",
-                          seed=seed)
-        if isinstance(r, Unavailable):
-            continue
         flagged += not r.coverage_verified
-    assert flagged == 6, "a heavily damped fit must declare its interval unverified"
+    assert n and flagged == n, "a fit above the measured damping range must declare it"
 
 
-def test_the_estimator_bias_is_pinned_so_a_fix_has_a_baseline():
-    bias = {}
-    for zeta in (0.03, 0.10, 0.30):
-        r = fit_free_mode(*damped(zeta, snr_db=30), band_s=BAND, metric="probe")
-        bias[zeta] = (r.wn.value - WN) / WN
-    assert bias[0.03] == pytest.approx(-0.009, abs=0.02)
-    assert bias[0.10] == pytest.approx(-0.069, abs=0.03)
-    assert bias[0.30] == pytest.approx(-0.200, abs=0.05)
-    assert bias[0.30] < bias[0.10] < bias[0.03], "the bias must worsen monotonically with zeta"
+def test_the_estimator_is_unbiased_across_the_damping_range_that_matters():
+    for snr_db in (30, 12):
+        for zeta in (0.03, 0.10, 0.30, 0.50, 0.70):
+            r = fit_free_mode(*damped(zeta, snr_db=snr_db), band_s=BAND, metric="probe")
+            assert isinstance(r, ModalFit), f"refused at zeta {zeta} / {snr_db} dB"
+            bias = (r.wn.value - WN) / WN
+            assert abs(bias) < 0.02, f"omega_n bias {bias:+.1%} at zeta {zeta}, {snr_db} dB"
+            assert abs(r.zeta.value - zeta) / zeta < 0.05, (
+                f"zeta bias {(r.zeta.value - zeta) / zeta:+.1%} at zeta {zeta}")
+
+
+def test_the_damping_bound_does_not_tighten_as_the_record_gets_longer():
+    for cycles in (6, 12, 24):
+        r = fit_free_mode(*damped(0.50, cycles=cycles, snr_db=30), band_s=BAND,
+                          metric="probe")
+        assert isinstance(r, ModalFit)
+        assert r.zeta.value == pytest.approx(0.50, rel=0.1), (
+            f"zeta {r.zeta.value:.3f} over {cycles} cycles")
 
 
 def test_a_heavily_damped_fit_carries_the_warning_in_its_notes():
-    r = fit_free_mode(*damped(0.30, snr_db=30), band_s=BAND, metric="probe")
+    r = fit_free_mode(*damped(0.75, snr_db=30), band_s=BAND, metric="probe")
+    assert isinstance(r, ModalFit)
     assert not r.coverage_verified
     assert any("indicative, not as a measurement" in n for n in r.notes)
 
@@ -98,9 +112,39 @@ def test_the_fit_quality_gate_does_not_separate_modes_from_noise():
         r = fit_free_mode(*noise(seed=seed), band_s=BAND, metric="null", seed=seed)
         accepted += isinstance(r, ModalFit)
     rate = accepted / trials
-    assert rate > 0.05, ("the noise false-positive rate collapsed, which is good news that "
+    assert rate > 0.02, ("the noise false-positive rate collapsed, which is good news that "
                          f"needs the comment on MIN_FIT_QUALITY rewritten (got {rate:.2f})")
-    assert rate < 0.60, f"noise false-positive rate got worse: {rate:.2f}"
+    assert rate < 0.25, f"noise false-positive rate got worse: {rate:.2f} (was 5/40 = 0.12)"
+
+
+def test_block_scatter_would_gate_out_real_modes_not_just_noise():
+    from flyingqual.log.freefit import DUTCH_ROLL_BAND_S
+
+    period, rate = 3.0, 50.0
+    wn = 2 * np.pi / period
+
+    def dr(cycles, seed):
+        t = np.arange(0.0, cycles * period, 1.0 / rate)
+        y = np.exp(-0.15 * wn * t) * np.cos(wn * np.sqrt(1 - 0.15**2) * t)
+        rng = np.random.default_rng(seed)
+        return t, y + rng.normal(size=t.size) * np.sqrt(np.mean(y**2)) * 10 ** (-12 / 20)
+
+    kept = {}
+    for cycles in (12, 24):
+        accepted = survivors = 0
+        for seed in range(20):
+            r = fit_free_mode(*dr(cycles, seed), band_s=DUTCH_ROLL_BAND_S, metric="dr",
+                              seed=seed)
+            if not isinstance(r, ModalFit):
+                continue
+            accepted += 1
+            survivors += (r.period.sigma / r.period.value) <= 0.30
+        assert accepted == 20, f"the R^2 gate itself dropped a planted mode: {accepted}/20"
+        kept[cycles] = survivors
+
+    assert kept[12] == pytest.approx(17, abs=3), kept
+    assert kept[24] == pytest.approx(9, abs=3), kept
+    assert kept[24] < kept[12], "the loss must grow with record length, which is the point"
 
 
 def test_the_shipped_gate_is_documented_as_weak_not_as_a_guarantee():
