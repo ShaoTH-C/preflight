@@ -15,6 +15,12 @@ _ALIASES = {
     "q": ("q", "pitchrate"),
     "theta": ("theta", "th", "pitch", "pitchattitude"),
 }
+_LAT_ALIASES = {
+    "v": ("v", "vb", "beta", "sideslip"),
+    "p": ("p", "rollrate"),
+    "r": ("r", "yawrate"),
+    "phi": ("phi", "roll", "bank", "rollattitude"),
+}
 _SUFFIXES = ("fps", "ftsec", "fts", "radsec", "rads", "rad", "deg", "dps", "ftpersec")
 
 
@@ -24,6 +30,16 @@ def _norm(name: str) -> str:
         if s.endswith(suf) and len(s) > len(suf):
             return s[: -len(suf)]
     return s
+
+
+def _match_aliases(names: list[str], table: dict[str, tuple[str, ...]]) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for key, aliases in table.items():
+        for i, nm in enumerate(names):
+            if nm in aliases and i not in found.values():
+                found[key] = i
+                break
+    return found
 
 
 @dataclass(frozen=True)
@@ -44,14 +60,33 @@ class LongitudinalIndex:
             raise ValueError(f"longitudinal state must be 4 states, got {sys.n_states}")
         names = [_norm(n) for n in sys.state_names]
         if len(names) == 4:
-            found: dict[str, int] = {}
-            for key, aliases in _ALIASES.items():
-                for i, nm in enumerate(names):
-                    if nm in aliases and i not in found.values():
-                        found[key] = i
-                        break
+            found = _match_aliases(names, _ALIASES)
             if len(found) == 4:
                 return cls(found["u"], found["w"], found["q"], found["theta"], True)
+        return cls(0, 1, 2, 3, False)
+
+
+@dataclass(frozen=True)
+class LateralIndex:
+    v: int
+    p: int
+    r: int
+    phi: int
+    inferred_from_names: bool = False
+
+    @property
+    def as_tuple(self) -> tuple[int, int, int, int]:
+        return (self.v, self.p, self.r, self.phi)
+
+    @classmethod
+    def infer(cls, sys: StateSpace) -> LateralIndex:
+        if sys.n_states != 4:
+            raise ValueError(f"lateral state must be 4 states, got {sys.n_states}")
+        names = [_norm(n) for n in sys.state_names]
+        if len(names) == 4:
+            found = _match_aliases(names, _LAT_ALIASES)
+            if len(found) == 4:
+                return cls(found["v"], found["p"], found["r"], found["phi"], True)
         return cls(0, 1, 2, 3, False)
 
 
@@ -122,6 +157,28 @@ class LongitudinalModes:
         return (not self.ambiguous) and self.short_period is not None and self.phugoid is not None
 
 
+@dataclass(frozen=True)
+class LateralModes:
+    """Either roll and spiral are set, or roll_spiral when the two have merged into one pair."""
+
+    dutch_roll: ModePair | None
+    roll: ModePair | None
+    spiral: ModePair | None
+    roll_spiral: ModePair | None = None
+    ambiguous: bool = False
+    notes: tuple[str, ...] = ()
+    participation: np.ndarray | None = None
+    index: LateralIndex | None = None
+
+    @property
+    def trustworthy(self) -> bool:
+        if self.ambiguous or self.dutch_roll is None:
+            return False
+        if self.roll_spiral is not None:
+            return self.roll is None and self.spiral is None
+        return self.roll is not None and self.spiral is not None
+
+
 def participation_factors(A: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
     # |V_ki * inv(V)_ik|, the same whatever units the states are in
     w, V = np.linalg.eig(np.asarray(A, float))
@@ -131,6 +188,35 @@ def participation_factors(A: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]
     P = np.abs(V * np.linalg.inv(V).T)
     P /= P.sum(axis=0, keepdims=True)
     return P, w, cond
+
+
+def _mode_participation(P: np.ndarray, w: np.ndarray, mode: Mode) -> np.ndarray:
+    cols = [k for k, lam in enumerate(w)
+            if abs(lam - mode.eigenvalue) < 1e-9 * max(1.0, abs(lam))
+            or abs(lam - np.conj(mode.eigenvalue)) < 1e-9 * max(1.0, abs(lam))]
+    return P[:, cols].mean(axis=1)
+
+
+def _two_by_two_partitions(modes: list[Mode], scores: list[float]
+                           ) -> list[tuple[float, tuple[int, ...], tuple[int, ...]]]:
+    # (gap, high-scoring ids, low-scoring ids), widest gap first
+    sizes = [2 if m.is_oscillatory else 1 for m in modes]
+    seen: set[frozenset] = set()
+    out: list[tuple[float, tuple[int, ...], tuple[int, ...]]] = []
+    for r in range(1, len(modes) + 1):
+        for comb in combinations(range(len(modes)), r):
+            rest = tuple(i for i in range(len(modes)) if i not in comb)
+            if sum(sizes[i] for i in comb) != 2 or sum(sizes[i] for i in rest) != 2:
+                continue
+            key = frozenset((frozenset(comb), frozenset(rest)))
+            if key in seen:
+                continue
+            seen.add(key)
+            a = float(np.mean([scores[i] for i in comb]))
+            b = float(np.mean([scores[i] for i in rest]))
+            out.append((a - b, comb, rest) if a >= b else (b - a, rest, comb))
+    out.sort(key=lambda t: -t[0])
+    return out
 
 
 def identify_longitudinal(sys: StateSpace, index: LongitudinalIndex | None = None,
@@ -152,36 +238,15 @@ def identify_longitudinal(sys: StateSpace, index: LongitudinalIndex | None = Non
         ambiguous = True
 
     fast, slow = (idx.w, idx.q), (idx.u, idx.theta)
-    scores: list[float] = []
-    for m in modes:
-        cols = [k for k, lam in enumerate(w)
-                if abs(lam - m.eigenvalue) < 1e-9 * max(1.0, abs(lam))
-                or abs(lam - np.conj(m.eigenvalue)) < 1e-9 * max(1.0, abs(lam))]
-        col = P[:, cols].mean(axis=1)
-        scores.append(float(col[list(fast)].sum() - col[list(slow)].sum()))
+    cols = [_mode_participation(P, w, m) for m in modes]
+    scores = [float(c[list(fast)].sum() - c[list(slow)].sum()) for c in cols]
 
-    sizes = [2 if m.is_oscillatory else 1 for m in modes]
-    seen: set[frozenset] = set()
-    partitions: list[tuple[float, tuple[int, ...], tuple[int, ...]]] = []
-    for r in range(1, len(modes) + 1):
-        for comb in combinations(range(len(modes)), r):
-            rest = tuple(i for i in range(len(modes)) if i not in comb)
-            if sum(sizes[i] for i in comb) != 2 or sum(sizes[i] for i in rest) != 2:
-                continue
-            key = frozenset((frozenset(comb), frozenset(rest)))
-            if key in seen:
-                continue
-            seen.add(key)
-            a = float(np.mean([scores[i] for i in comb]))
-            b = float(np.mean([scores[i] for i in rest]))
-            partitions.append((a - b, comb, rest) if a >= b else (b - a, rest, comb))
-
+    partitions = _two_by_two_partitions(modes, scores)
     if not partitions:
         return LongitudinalModes(None, None, True,
                                  tuple(notes + ["spectrum does not split into two pairs"]),
                                  P, idx)
 
-    partitions.sort(key=lambda t: -t[0])
     gap, sp_ids, ph_ids = partitions[0]
     if gap < ambiguity_margin:
         ambiguous = True
@@ -207,6 +272,104 @@ def identify_longitudinal(sys: StateSpace, index: LongitudinalIndex | None = Non
         notes.append("short period contains a divergent root (relaxed static stability)")
 
     return LongitudinalModes(sp, ph, ambiguous, tuple(notes), P, idx)
+
+
+def identify_lateral(sys: StateSpace, index: LateralIndex | None = None,
+                     ambiguity_margin: float = 0.15) -> LateralModes:
+    # never by frequency, a closed bank loop puts roll-spiral above the Dutch roll
+    idx = index or LateralIndex.infer(sys)
+    if sys.n_states != 4:
+        raise ValueError(f"lateral state must be 4 states, got {sys.n_states}")
+
+    P, w, cond = participation_factors(sys.A)
+    modes = pair_eigenvalues(w)
+    notes: list[str] = []
+    ambiguous = False
+
+    if not idx.inferred_from_names:
+        notes.append("state order assumed [v, p, r, phi]; no usable state_names on the system")
+    if cond > 1e10:
+        notes.append(f"eigenvector basis is ill-conditioned (cond={cond:.3g}); "
+                     "participation factors are unreliable here")
+        ambiguous = True
+
+    sideslip, rolling = (idx.v, idx.r), (idx.p, idx.phi)
+    cols = [_mode_participation(P, w, m) for m in modes]
+    scores = [float(c[list(sideslip)].sum() - c[list(rolling)].sum()) for c in cols]
+
+    partitions = _two_by_two_partitions(modes, scores)
+    if not partitions:
+        return LateralModes(None, None, None, None, True,
+                            tuple(notes + ["spectrum does not split into two pairs"]), P, idx)
+
+    gap, dr_ids, rest_ids = partitions[0]
+    if gap < ambiguity_margin:
+        ambiguous = True
+        notes.append(f"dutch-roll participation gap is only {gap:.3f}; the (v, r) and "
+                     "(p, phi) families are not cleanly separated")
+    if len(partitions) > 1 and partitions[1][0] > gap - ambiguity_margin:
+        ambiguous = True
+        notes.append(f"a competing partition scores {partitions[1][0]:.3f} against {gap:.3f}; "
+                     "assignment is not decisive")
+
+    dr = ModePair(tuple(modes[i] for i in dr_ids), "dutch_roll")
+    roll = spiral = roll_spiral = None
+
+    if len(rest_ids) == 1:
+        roll_spiral = ModePair((modes[rest_ids[0]],), "roll_spiral")
+        notes.append("roll and spiral have coalesced into one oscillatory pair")
+        if roll_spiral.is_divergent:
+            notes.append("roll-spiral pair is divergent")
+    else:
+        i, j = rest_ids
+        rollness = [float(cols[k][idx.p] - cols[k][idx.phi]) for k in (i, j)]
+        if rollness[1] > rollness[0]:
+            i, j = j, i
+            rollness.reverse()
+        roll, spiral = ModePair((modes[i],), "roll"), ModePair((modes[j],), "spiral")
+
+        rs_gap = rollness[0] - rollness[1]
+        if rs_gap < ambiguity_margin:
+            ambiguous = True
+            notes.append(f"roll/spiral p-participation gap is only {rs_gap:.3f}; the two real "
+                         "roots are not cleanly separated")
+        if abs(modes[i].eigenvalue.real) < abs(modes[j].eigenvalue.real):
+            notes.append(f"the p-dominated root ({modes[i].eigenvalue.real:.4g}) is slower "
+                         f"than the phi-dominated one ({modes[j].eigenvalue.real:.4g}); "
+                         "participation was trusted over magnitude, check the model")
+        if roll.is_divergent:
+            notes.append("roll mode is divergent")
+        if spiral.is_divergent:
+            notes.append("spiral is divergent")
+
+    if not dr.is_oscillatory:
+        notes.append("dutch roll is two real roots, not an oscillation")
+    if dr.is_divergent:
+        notes.append("dutch roll contains a divergent root")
+
+    return LateralModes(dr, roll, spiral, roll_spiral, ambiguous, tuple(notes), P, idx)
+
+
+def tau_roll_s(modes: LateralModes) -> float:
+    if modes.roll is None:
+        if modes.roll_spiral is not None:
+            raise ValueError("roll and spiral are coupled into an oscillatory pair; there is "
+                             "no roll-mode time constant. Use modes.roll_spiral")
+        raise ValueError("no roll mode was identified; tau_R is undefined")
+    lam = modes.roll.eigenvalues[0].real
+    if lam >= 0.0:
+        raise ValueError(f"roll root is at {lam:.4g} and does not decay; tau_R is undefined")
+    return float(-1.0 / lam)
+
+
+def spiral_time_to_double_s(modes: LateralModes) -> float:
+    """inf when the spiral converges."""
+    if modes.spiral is None:
+        if modes.roll_spiral is not None:
+            raise ValueError("roll and spiral are coupled into an oscillatory pair; there is "
+                             "no spiral time to double. Use modes.roll_spiral")
+        raise ValueError("no spiral mode was identified; time to double is undefined")
+    return modes.spiral.modes[0].time_to_double_s
 
 
 def pitch_rate_output(sys: StateSpace, index: LongitudinalIndex | None = None) -> int:
