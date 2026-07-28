@@ -57,6 +57,11 @@ class Solver:
         self.poisson = FastPoisson(self.nx, self.ny, self.h, xbc, ("neumann", "neumann"))
 
         self.disk_fu = self.disk_fv = None
+        self.own_u = self.own_v = None
+        self.n_bodies = 0
+        self.h_ref_body: list[float] = []
+        self.fx_body: list[float] = []
+        self.fy_body: list[float] = []
         if self.cavity:
             self.chi_u = self.chi_v = self.chi_c = None
             self.decay_u = self.decay_v = None
@@ -67,15 +72,25 @@ class Solver:
             yu = (np.arange(self.ny) + 0.5) * h
             xv = (np.arange(self.nx) + 0.5) * h
             yv = np.arange(self.ny + 1) * h
-            zero = n.ib == "none"
             bodies = spec.bodies
-            self.chi_u = geometry.volume_fraction(bodies, xu, yu, h) * (not zero)
-            self.chi_v = geometry.volume_fraction(bodies, xv, yv, h) * (not zero)
-            self.chi_c = geometry.volume_fraction(bodies, xv, yu, h) * (not zero)
+            if bodies and n.ib != "none":
+                self.chi_u = geometry.volume_fraction(bodies, xu, yu, h)
+                self.chi_v = geometry.volume_fraction(bodies, xv, yv, h)
+                self.chi_c = geometry.volume_fraction(bodies, xv, yu, h)
+            else:
+                self.chi_u = np.zeros((self.nx + 1, self.ny))
+                self.chi_v = np.zeros((self.nx, self.ny + 1))
+                self.chi_c = np.zeros((self.nx, self.ny))
             self.decay_u = np.exp(-self.chi_u * self.dt / n.eta)
             self.decay_v = np.exp(-self.chi_v * self.dt / n.eta)
-            self.h_ref = geometry.reference_length(spec.body)
-            self.kick = self._kick_field(xv, yv)
+            self.h_ref = (geometry.reference_length(spec.body) if spec.body
+                          else spec.l_ref)
+            self.h_ref_body = [geometry.reference_length(b) for b in bodies]
+            self.n_bodies = len(bodies)
+            if self.n_bodies > 1:
+                self.own_u = self._owner(bodies, xu, yu)
+                self.own_v = self._owner(bodies, xv, yv)
+            self.kick = self._kick_field(xv, yv) if spec.body else None
             if spec.disks:
                 self.disk_fu, self.disk_fv = self._disk_sources(xu, yu, xv, yv)
 
@@ -90,6 +105,12 @@ class Solver:
         return self.spec.numerics.trigger_amp * self.spec.flow.u_inf * np.exp(
             -r2 / (0.5 * b.d) ** 2
         )
+
+    def _owner(self, bodies, x, y):
+        # deepest body wins, ties go to the first, same as owner() in gpu.ts
+        X, Y = np.meshgrid(x, y, indexing="ij")
+        phi = np.stack([geometry.sdf(b, X, Y) for b in bodies])
+        return np.argmin(phi, axis=0).ravel()
 
     def _disk_sources(self, xu, yu, xv, yv):
         # scale to the exact thrust because the raw fraction over-counts
@@ -226,26 +247,43 @@ class Solver:
             v += dt * self.disk_fv
 
         fx = fy = 0.0
+        fxb = fyb = None
         if self.cavity:
             self.p, residual = self._project(u, v)
         else:
-            if self.t < self.spec.numerics.trigger_t:
+            if self.kick is not None and self.t < self.spec.numerics.trigger_t:
                 v += dt * self.kick
 
             # convective outflow, vortices bounce back otherwise
             u[-1, :] -= dt * self.spec.flow.u_inf * (u[-1, :] - u[-2, :]) / h
 
+            if self.own_u is not None:
+                fxb, fyb = np.zeros(self.n_bodies), np.zeros(self.n_bodies)
+
             # sum over the passes, the last one alone is about 5% of the pressure
             total_p = np.zeros_like(self.p)
             for _ in range(self.spec.numerics.penalty_iters):
                 su, sv = u.sum(), v.sum()
-                u *= self.decay_u
-                v *= self.decay_v
+                if fxb is None:
+                    u *= self.decay_u
+                    v *= self.decay_v
+                else:
+                    du, dv = u.copy(), v.copy()
+                    u *= self.decay_u
+                    v *= self.decay_v
+                    du -= u
+                    dv -= v
+                    fxb += np.bincount(self.own_u, du.ravel(), self.n_bodies) * h**2 / dt
+                    fyb += np.bincount(self.own_v, dv.ravel(), self.n_bodies) * h**2 / dt
                 fx -= (u.sum() - su) * h**2 / dt
                 fy -= (v.sum() - sv) * h**2 / dt
                 p, residual = self._project(u, v)
                 total_p += p
             self.p = total_p
+            if fxb is not None:
+                self.fx_body, self.fy_body = fxb.tolist(), fyb.tolist()
+            elif self.n_bodies:
+                self.fx_body, self.fy_body = [fx], [fy]
         self.t += dt
         self.step_count += 1
 
@@ -263,6 +301,11 @@ class Solver:
     def coefficients(self, fx: float, fy: float) -> tuple[float, float]:
         q = 0.5 * self.spec.flow.u_inf**2 * self.h_ref
         return fx / q, fy / q
+
+    def body_coefficients(self, fx_body, fy_body) -> list[tuple[float, float]]:
+        q = 0.5 * self.spec.flow.u_inf**2
+        return [(fx / (q * hr), fy / (q * hr))
+                for fx, fy, hr in zip(fx_body, fy_body, self.h_ref_body)]
 
     def centreline_profiles(self):
         uc = 0.5 * (self.u[:-1, :] + self.u[1:, :])

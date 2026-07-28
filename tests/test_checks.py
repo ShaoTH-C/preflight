@@ -18,7 +18,7 @@ def test_the_expected_checks_are_all_reachable():
         "resolution_body", "resolution_bl", "section_regime", "blockage",
         "domain_upstream", "domain_downstream", "geometry", "body_leakage",
         "statistics", "shedding_peak", "force_consistency", "multi_body",
-        "actuator_disc", "disc_resolution",
+        "actuator_disc", "disc_resolution", "plan_view",
     }, ids
 
 
@@ -48,6 +48,44 @@ def test_an_aerofoil_has_no_reynolds_number_where_everything_passes():
     assert verdicts(5000) == ("OK", "UNVALIDATED")
     for re in (60, 150, 500, 1000, 5000):
         assert verdicts(re) != ("OK", "OK"), f"Re={re} should not clear both"
+
+
+def test_the_plan_view_slope_factors_are_the_helmbold_formula():
+    import math
+
+    def over_2d(a):
+        return (2.0 + math.sqrt(a * a + 4.0)) / a
+
+    assert f"{over_2d(1.2):.2f}" == "3.61"
+    assert f"{over_2d(1.8):.2f}" == "2.61"
+
+    check = {c.id: c for c in CHECKS}["plan_view"]
+    assert "3.61 at A=1.2 and 2.61 at A=1.8" in check.ref
+    assert "1.2 to 1.8" in check.note and "3.6 to 2.6" in check.note
+    assert check.status == "UNVALIDATED"
+
+
+def test_a_top_view_never_reads_ok():
+    from contract.contracts import Body, CaseSpec, Domain, Flow, Time
+    from wakelab import validity
+
+    def spec(view):
+        return CaseSpec(
+            name="plan", kind="external", view=view,
+            domain=Domain(lx=40.0, ly=24.0, nx=1280, ny=768),
+            body=Body(kind="circle", x=12.0, y=12.0, d=1.0),
+            flow=Flow(re=100.0, u_inf=1.0),
+            time=Time(t_end=1.0, t_stats_start=0.0),
+        )
+
+    clean = dict(max_cfl=0.4, max_div=1e-12, diffusion_number=0.08, steady=True,
+                 cd_pen=1.0, cd_cv=1.0, leak_max=0.0, leak_mean=0.0)
+    side = validity.assess(spec("side"), **clean)
+    assert side.verdict == "OK", [c.id for c in side.checks if c.status != "OK"]
+
+    top = validity.assess(spec("top"), **clean)
+    assert top.verdict == "UNVALIDATED"
+    assert [c.id for c in top.checks if c.status != "OK"] == ["plan_view"]
 
 
 @pytest.mark.parametrize("c", CHECKS, ids=lambda c: c.id)

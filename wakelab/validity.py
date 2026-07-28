@@ -26,6 +26,9 @@ def _measured(value):
 
 
 def _resolution(spec, h):
+    if spec.body is None:
+        return
+
     from wakelab import geometry
 
     def narrowest(body):
@@ -62,6 +65,9 @@ def _resolution(spec, h):
 
 
 def _domain(spec):
+    if spec.body is None:
+        return
+
     d, dom = spec.body.d, spec.domain
     yield Check(
         id="blockage",
@@ -193,6 +199,32 @@ def _force_consistency(cd_pen, cd_cv):
     )
 
 
+def _plan_view(spec):
+    if spec.view != "top":
+        return
+    yield Check(
+        id="plan_view",
+        status="UNVALIDATED",
+        measured=None,
+        threshold="a top slice is a picture; no coefficient out of it is a "
+                  "configuration coefficient",
+        note="fuselage width, a fin section and the shape of the prop wash are all "
+             "in this plane and are worth looking at. A wing's lift is not - it acts "
+             "out of plane here - so nothing in a top view is the aircraft's lift or "
+             "drag. The fin is the trap: 2D is an infinite span, a fin runs an aspect "
+             "ratio of about 1.2 to 1.8, and the 2D side-force slope is 3.6 to 2.6 "
+             "times too high across that range. No Cn_beta and no directional "
+             "stability verdict comes out of here",
+        ref="Helmbold's low-aspect-ratio slope, 2*pi*A/(2 + sqrt(A^2 + 4)), against "
+            "the 2D 2*pi: 3.61 at A=1.2 and 2.61 at A=1.8, recomputed in "
+            "tests/test_checks.py. A fuselage and a tailplane end-plate the fin and "
+            "raise its effective A, so that range is a ceiling and not an estimate. "
+            "Strip theory, the usual way of stacking 2D sections into a surface, is "
+            "held to the same limit - unswept and high aspect ratio - and its "
+            "accuracy there is attributed in part to cancelling errors",
+    )
+
+
 def _multi_body(spec):
     n = len(spec.bodies)
     if n <= 1:
@@ -201,11 +233,17 @@ def _multi_body(spec):
         id="multi_body",
         status="UNVALIDATED",
         measured=float(n),
-        threshold="one body, or per-body forces which are not implemented",
-        note="the flow is solved over the union and the picture is right; the "
-             "coefficients are the summed force over the primary body's reference "
-             "length, which is not a quantity to compare against anything",
-        ref="own limitation",
+        threshold="one body, or per-body coefficients read in place of the total",
+        note="the flow is solved over the union and the picture is right. Each body "
+             "reports its own Cd and Cl over its own reference length, in "
+             "scalars.per_body and series.cd_body, and those are the numbers to "
+             "read. The top-level pair is the summed force over the primary body's "
+             "reference length, which is not a quantity to compare against anything "
+             "and is kept because it is what the force history is",
+        ref="own limitation. Each cell of the penalisation goes to the body it is "
+            "furthest inside, which is unambiguous while the bodies are apart and "
+            "arbitrary where they overlap; tests/test_perbody.py pins both. No "
+            "two-body configuration here has been held against a published one",
     )
 
 
@@ -255,7 +293,7 @@ def _actuator_disc(spec, h):
 
 def _section_regime(spec):
     body = spec.body
-    if body.kind not in ("naca", "polygon"):
+    if body is None or body.kind not in ("naca", "polygon"):
         return
     from wakelab import geometry
 
@@ -292,7 +330,7 @@ def _physics_regime(spec):
         return
 
     onset = refdata.CYLINDER_3D_ONSET_RE
-    if spec.body.kind == "circle":
+    if spec.body is not None and spec.body.kind == "circle":
         status = "OK" if re < onset else "UNVALIDATED"
         note = ("the real wake becomes three-dimensional above this Re, so a converged "
                 "2D answer here is answering a different question")
@@ -344,6 +382,7 @@ def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
     if spec.kind == "cavity":
         return Validity.of(checks)
 
+    checks += list(_plan_view(spec))
     checks += list(_multi_body(spec))
     checks += list(_actuator_disc(spec, spec.domain.h))
     checks += list(_section_regime(spec))

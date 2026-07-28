@@ -1,6 +1,6 @@
-import type { CaseSpec } from '@contract';
-import { bodies, cellSize, nu as specNu } from '@contract';
-import { axis, referenceLength, volumeFraction } from '../geometry/shapes';
+import type { Body, CaseSpec } from '@contract';
+import { bodies, cellSize, lRef, nu as specNu } from '@contract';
+import { axis, contour, referenceLength, sdf, volumeFraction } from '../geometry/shapes';
 import { diskSources } from './disc';
 import kernels from './kernels.wgsl?raw';
 
@@ -9,12 +9,35 @@ const TILE = 8;
 const STEP_STRIDE = 256; // minUniformBufferOffsetAlignment
 
 const ENTRIES = ['rhs', 'advance', 'outflow', 'penalise', 'reduceForce',
-  'divergence', 'correct'] as const;
+  'partialBody', 'reduceBodies', 'divergence', 'correct'] as const;
 
 export interface StepSample {
   t: number;
   fx: number;
   fy: number;
+  fxBody: number[];
+  fyBody: number[];
+}
+
+// Same rule as _owner in wakelab/solver.py
+function owner(all: Body[], xs: Float64Array, ys: Float64Array): Float32Array {
+  const polys = all.map((b) => contour(b));
+  const out = new Float32Array(xs.length * ys.length);
+  for (let i = 0; i < xs.length; i++) {
+    for (let j = 0; j < ys.length; j++) {
+      let best = Infinity;
+      let which = 0;
+      for (let k = 0; k < all.length; k++) {
+        const phi = sdf(all[k], xs[i], ys[j], polys[k]);
+        if (phi < best) {
+          best = phi;
+          which = k;
+        }
+      }
+      out[i * ys.length + j] = which;
+    }
+  }
+  return out;
 }
 
 export class GpuSolver {
@@ -25,6 +48,7 @@ export class GpuSolver {
   readonly dt: number;
   readonly nu: number;
   readonly hRef: number;
+  readonly hRefBody: number[];
   readonly errors: string[] = [];
 
   t = 0;
@@ -41,7 +65,9 @@ export class GpuSolver {
   private nP: number;
   private nGroups: number;
   private maxSteps: number;
+  private nBodies: number;
   private readForce!: GPUBuffer;
+  private readBody?: GPUBuffer;
   private readDiv!: GPUBuffer;
   private reads: Partial<Record<'u' | 'v' | 'p', GPUBuffer>> = {};
 
@@ -53,13 +79,19 @@ export class GpuSolver {
     this.h = cellSize(spec);
     this.nu = specNu(spec);
     this.dt = spec.time.dt ?? pickDt(spec, this.h, this.nu);
-    this.hRef = referenceLength(spec.body!);
+    this.hRef = spec.body ? referenceLength(spec.body) : lRef(spec);
+    this.hRefBody = bodies(spec).map(referenceLength);
+    this.nBodies = this.hRefBody.length;
     this.maxSteps = maxSteps;
 
     this.nU = (this.nx + 1) * this.ny;
     this.nV = this.nx * (this.ny + 1);
     this.nP = this.nx * this.ny;
     this.nGroups = Math.ceil(Math.max(this.nU, this.nV) / WG);
+  }
+
+  private get split(): boolean {
+    return this.nBodies > 1;
   }
 
   static async create(spec: CaseSpec, maxSteps = 512): Promise<GpuSolver> {
@@ -89,7 +121,7 @@ export class GpuSolver {
 
   private build() {
     const { device, nx, ny, h, nU, nV, nP } = this;
-    const body = this.spec.body!;
+    const body = this.spec.body;
     const n = this.spec.numerics;
 
     const xu = axis(nx + 1, h, true);
@@ -101,14 +133,18 @@ export class GpuSolver {
     const chiU = volumeFraction(all, xu, yu, h);
     const chiV = volumeFraction(all, xv, yv, h);
 
-    const coef = new Float32Array(2 * nU + 3 * nV);
+    // [decayU | decayV | kick | discU | discV | ownerU | ownerV]
+    const coefLength = this.split ? 3 * nU + 4 * nV : 2 * nU + 3 * nV;
+    const coef = new Float32Array(coefLength);
     for (let k = 0; k < nU; k++) coef[k] = Math.exp((-chiU[k] * this.dt) / n.eta);
     for (let k = 0; k < nV; k++) coef[nU + k] = Math.exp((-chiV[k] * this.dt) / n.eta);
-    for (let i = 0; i < nx; i++) {
-      for (let j = 0; j <= ny; j++) {
-        const r2 = (xv[i] - (body.x + body.d)) ** 2 + (yv[j] - body.y) ** 2;
-        coef[nU + nV + i * (ny + 1) + j] =
-          n.trigger_amp * this.spec.flow.u_inf * Math.exp(-r2 / (0.5 * body.d) ** 2);
+    if (body) {
+      for (let i = 0; i < nx; i++) {
+        for (let j = 0; j <= ny; j++) {
+          const r2 = (xv[i] - (body.x + body.d)) ** 2 + (yv[j] - body.y) ** 2;
+          coef[nU + nV + i * (ny + 1) + j] =
+            n.trigger_amp * this.spec.flow.u_inf * Math.exp(-r2 / (0.5 * body.d) ** 2);
+        }
       }
     }
     if (this.spec.disks?.length) {
@@ -118,18 +154,23 @@ export class GpuSolver {
       coef.set(fu, nU + 2 * nV);
       coef.set(fv, 2 * nU + 2 * nV);
     }
+    if (this.split) {
+      coef.set(owner(all, xu, yu), 2 * nU + 3 * nV);
+      coef.set(owner(all, xv, yv), 3 * nU + 3 * nV);
+    }
 
     const vel0 = new Float32Array(nU + nV);
     vel0.fill(this.spec.flow.u_inf, 0, nU);
 
+    const perBody = this.split ? this.nBodies * (this.nGroups + this.maxSteps) * 2 : 0;
     this.buf = {
       vel: this.storage(nU + nV),
       rhs: this.storage(nU + nV),
       prev: this.storage(nU + nV),
-      coef: this.storage(2 * nU + 3 * nV),
+      coef: this.storage(coefLength),
       pres: this.storage(nP),
       div: this.storage(nP),
-      acc: this.storage(this.nGroups * 2 + this.maxSteps * 2),
+      acc: this.storage((this.nGroups + this.maxSteps) * 2 + perBody),
     };
     device.queue.writeBuffer(this.buf.vel, 0, vel0);
     device.queue.writeBuffer(this.buf.coef, 0, coef);
@@ -143,7 +184,7 @@ export class GpuSolver {
       this.spec.flow.walls === 'noslip' ? -1 : 1,
       1.85,
     ]);
-    new Uint32Array(params, 36, 1).set([this.nGroups]);
+    new Uint32Array(params, 36, 3).set([this.nGroups, this.maxSteps, this.nBodies]);
     this.buf.params = device.createBuffer({
       size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
@@ -205,6 +246,12 @@ export class GpuSolver {
       size: this.maxSteps * 2 * 4,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
+    if (this.split) {
+      this.readBody = device.createBuffer({
+        size: this.maxSteps * this.nBodies * 2 * 4,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+    }
     this.readDiv = device.createBuffer({
       size: nP * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
@@ -237,19 +284,26 @@ export class GpuSolver {
     const gy = Math.ceil((ny + 1) / TILE);
     const gj = Math.ceil(ny / WG);
     const logOffset = this.nGroups * 2 * 4;
+    const bodyLogOffset = ((this.nGroups + this.maxSteps + this.nBodies * this.nGroups)
+      * 2) * 4;
+    const bodyBytes = count * this.nBodies * 2 * 4;
     const velBytes = (this.nU + this.nV) * 4;
 
     device.pushErrorScope('validation');
     const enc = device.createCommandEncoder();
     enc.clearBuffer(this.buf.acc, logOffset, count * 2 * 4);
+    if (this.split) enc.clearBuffer(this.buf.acc, bodyLogOffset, bodyBytes);
     for (let k = 0; k < count; k++) {
       this.pass(enc, 'rhs', gx, gy, k);
       this.pass(enc, 'advance', gx, gy, k);
       enc.copyBufferToBuffer(this.buf.rhs, 0, this.buf.prev, 0, velBytes);
       this.pass(enc, 'outflow', gj, 1, k);
       for (let it = 0; it < n.penalty_iters; it++) {
+        // before penalise overwrites the field it reads
+        if (this.split) this.pass(enc, 'partialBody', this.nGroups, 1, k);
         this.pass(enc, 'penalise', this.nGroups, 1, k);
         this.pass(enc, 'reduceForce', 1, 1, k);
+        if (this.split) this.pass(enc, 'reduceBodies', 1, 1, k);
         this.pass(enc, 'divergence', gx, gy, k);
         for (let s = 0; s < this.sorSweeps; s++) {
           this.pass(enc, 'sor0', gx, gy, k);
@@ -260,6 +314,9 @@ export class GpuSolver {
     }
     this.pass(enc, 'divergence', gx, gy, count - 1);
     enc.copyBufferToBuffer(this.buf.acc, logOffset, this.readForce, 0, count * 2 * 4);
+    if (this.readBody) {
+      enc.copyBufferToBuffer(this.buf.acc, bodyLogOffset, this.readBody, 0, bodyBytes);
+    }
     enc.copyBufferToBuffer(this.buf.div, 0, this.readDiv, 0, this.nP * 4);
     device.queue.submit([enc.finish()]);
     const err = await device.popErrorScope();
@@ -269,9 +326,24 @@ export class GpuSolver {
     const raw = new Float32Array(this.readForce.getMappedRange(0, count * 2 * 4)).slice();
     this.readForce.unmap();
 
+    let perBodyLog: Float32Array | null = null;
+    if (this.readBody) {
+      await this.readBody.mapAsync(GPUMapMode.READ, 0, bodyBytes);
+      perBodyLog = new Float32Array(this.readBody.getMappedRange(0, bodyBytes)).slice();
+      this.readBody.unmap();
+    }
+
     const out: StepSample[] = [];
     for (let k = 0; k < count; k++) {
-      out.push({ t: this.t + (k + 1) * this.dt, fx: raw[2 * k], fy: raw[2 * k + 1] });
+      const fx = raw[2 * k];
+      const fy = raw[2 * k + 1];
+      const fxb: number[] = [];
+      const fyb: number[] = [];
+      for (let b = 0; b < this.nBodies; b++) {
+        fxb.push(perBodyLog ? perBodyLog[(k * this.nBodies + b) * 2] : fx);
+        fyb.push(perBodyLog ? perBodyLog[(k * this.nBodies + b) * 2 + 1] : fy);
+      }
+      out.push({ t: this.t + (k + 1) * this.dt, fx, fy, fxBody: fxb, fyBody: fyb });
     }
     this.t += count * this.dt;
     this.steps += count;
@@ -290,6 +362,11 @@ export class GpuSolver {
   coefficients(fx: number, fy: number): [number, number] {
     const q = 0.5 * this.spec.flow.u_inf ** 2 * this.hRef;
     return [fx / q, fy / q];
+  }
+
+  bodyCoefficients(fxBody: number[], fyBody: number[]): [number, number][] {
+    const q = 0.5 * this.spec.flow.u_inf ** 2;
+    return this.hRefBody.map((hr, b) => [fxBody[b] / (q * hr), fyBody[b] / (q * hr)]);
   }
 
   handles() {

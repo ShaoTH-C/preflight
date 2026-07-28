@@ -11,6 +11,8 @@ struct Params {
   wall_sign: f32,  // +1 slip, -1 no-slip
   omega: f32,
   n_groups: u32,
+  max_steps: u32,
+  n_bodies: u32,
 };
 
 struct Step {
@@ -27,9 +29,11 @@ override PARITY: u32 = 0u;  // red/black pass
 @group(0) @binding(1) var<storage, read_write> vel: array<f32>;      // u then v
 @group(0) @binding(2) var<storage, read_write> rhsBuf: array<f32>;   // ru then rv
 @group(0) @binding(3) var<storage, read_write> prevBuf: array<f32>;  // ruPrev then rvPrev
+// decayU, decayV, kick, discU, discV, ownerU, ownerV
 @group(0) @binding(4) var<storage, read> coef: array<f32>;
 @group(0) @binding(5) var<storage, read_write> pres: array<f32>;
 @group(0) @binding(6) var<storage, read_write> divg: array<f32>;
+// total partials | force log | per-body partials | per-body force log
 @group(0) @binding(7) var<storage, read_write> acc: array<f32>;
 
 fn nU() -> u32 { return (P.nx + 1u) * P.ny; }
@@ -39,6 +43,18 @@ fn iu(i: i32, j: i32) -> u32 { return u32(i) * P.ny + u32(j); }
 fn iv(i: i32, j: i32) -> u32 { return nU() + u32(i) * (P.ny + 1u) + u32(j); }
 fn ip(i: i32, j: i32) -> u32 { return u32(i) * P.ny + u32(j); }
 fn iLog(k: u32) -> u32 { return P.n_groups * 2u + k; }
+
+fn iOwnU(k: u32) -> u32 { return 2u * nU() + 3u * nV() + k; }
+fn iOwnV(k: u32) -> u32 { return 3u * nU() + 3u * nV() + k; }
+
+fn iBodyPart(b: u32, w: u32) -> u32 {
+  return (P.n_groups + P.max_steps) * 2u + (b * P.n_groups + w) * 2u;
+}
+
+fn iBodyLog(step: u32, b: u32) -> u32 {
+  return (P.n_groups + P.max_steps + P.n_bodies * P.n_groups) * 2u
+       + (step * P.n_bodies + b) * 2u;
+}
 
 // out of range in j is a wall ghost
 fn U(i: i32, j: i32) -> f32 {
@@ -198,6 +214,73 @@ fn reduceForce(@builtin(local_invocation_id) lid: vec3<u32>) {
     let scale = P.h * P.h / P.dt;
     acc[iLog(S.index * 2u)] += scratch[0].x * scale;
     acc[iLog(S.index * 2u + 1u)] += scratch[0].y * scale;
+  }
+}
+
+// has to run before penalise, coef underflows to zero inside a body
+@compute @workgroup_size(WG)
+fn partialBody(@builtin(global_invocation_id) gid: vec3<u32>,
+               @builtin(local_invocation_id) lid: vec3<u32>,
+               @builtin(workgroup_id) wid: vec3<u32>) {
+  let k = gid.x;
+  var d = vec2<f32>(0.0, 0.0);
+  var own = vec2<u32>(0xffffffffu, 0xffffffffu);  // no body
+  if (k < nU()) {
+    d.x = vel[k] * (1.0 - coef[k]);
+    own.x = u32(coef[iOwnU(k)]);
+  }
+  if (k < nV()) {
+    let m = nU() + k;
+    d.y = vel[m] * (1.0 - coef[m]);
+    own.y = u32(coef[iOwnV(k)]);
+  }
+
+  for (var b = 0u; b < P.n_bodies; b = b + 1u) {
+    var mine = vec2<f32>(0.0, 0.0);
+    if (own.x == b) { mine.x = d.x; }
+    if (own.y == b) { mine.y = d.y; }
+    scratch[lid.x] = mine;
+    workgroupBarrier();
+    var stride = WG / 2u;
+    loop {
+      if (stride == 0u) { break; }
+      if (lid.x < stride) { scratch[lid.x] = scratch[lid.x] + scratch[lid.x + stride]; }
+      stride = stride / 2u;
+      workgroupBarrier();
+    }
+    if (lid.x == 0u) {
+      acc[iBodyPart(b, wid.x)] = scratch[0].x;
+      acc[iBodyPart(b, wid.x) + 1u] = scratch[0].y;
+    }
+    workgroupBarrier();  // scratch gets reused
+  }
+}
+
+@compute @workgroup_size(WG)
+fn reduceBodies(@builtin(local_invocation_id) lid: vec3<u32>) {
+  let scale = P.h * P.h / P.dt;
+  for (var b = 0u; b < P.n_bodies; b = b + 1u) {
+    var sum = vec2<f32>(0.0, 0.0);
+    var k = lid.x;
+    loop {
+      if (k >= P.n_groups) { break; }
+      sum = sum + vec2<f32>(acc[iBodyPart(b, k)], acc[iBodyPart(b, k) + 1u]);
+      k = k + WG;
+    }
+    scratch[lid.x] = sum;
+    workgroupBarrier();
+    var stride = WG / 2u;
+    loop {
+      if (stride == 0u) { break; }
+      if (lid.x < stride) { scratch[lid.x] = scratch[lid.x] + scratch[lid.x + stride]; }
+      stride = stride / 2u;
+      workgroupBarrier();
+    }
+    if (lid.x == 0u) {
+      acc[iBodyLog(S.index, b)] += scratch[0].x * scale;
+      acc[iBodyLog(S.index, b) + 1u] += scratch[0].y * scale;
+    }
+    workgroupBarrier();
   }
 }
 

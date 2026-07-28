@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -39,6 +40,7 @@ def every_check():
         flow=Flow(re=1000.0, u_inf=1.0),
         time=Time(t_end=1.0, t_stats_start=0.0),
     )
+    plan = replace(external, view="top")
     common = dict(max_cfl=0.4, max_div=1e-12, diffusion_number=0.08)
 
     seen = {}
@@ -47,6 +49,7 @@ def every_check():
                         peak_fraction=0.95, cd_pen=1.35, cd_cv=1.36, leak_max=0.002)),
         (external, dict(steady=True)),
         (section, {}),
+        (plan, {}),
         (cavity, {}),
     ):
         for c in validity.assess(spec, **common, **extra).checks:

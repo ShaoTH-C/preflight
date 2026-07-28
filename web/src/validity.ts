@@ -38,7 +38,8 @@ function narrowest(body: Body): [number, number] {
 }
 
 function resolution(spec: CaseSpec, h: number): Check[] {
-  const d = spec.body!.d;
+  if (!spec.body) return [];
+  const d = spec.body.d;
   const all = bodies(spec);
   let [span, ownD] = narrowest(all[0]);
   for (const b of all.slice(1)) {
@@ -76,9 +77,10 @@ function resolution(spec: CaseSpec, h: number): Check[] {
 }
 
 function domain(spec: CaseSpec): Check[] {
-  const d = spec.body!.d;
+  if (!spec.body) return [];
+  const d = spec.body.d;
   const dom = spec.domain;
-  const downstream = (dom.lx - spec.body!.x) / d;
+  const downstream = (dom.lx - spec.body.x) / d;
   return [
     {
       id: 'blockage',
@@ -90,8 +92,8 @@ function domain(spec: CaseSpec): Check[] {
     },
     {
       id: 'domain_upstream',
-      status: band(spec.body!.x / d, 8.0, 6.0, true),
-      measured: spec.body!.x / d,
+      status: band(spec.body.x / d, 8.0, 6.0, true),
+      measured: spec.body.x / d,
       threshold: '>=8 d ahead of the body (>=6 marginal)',
       note: "the inlet must sit outside the body's upstream influence; moving it "
         + 'from 4 d to 8 d moved Cd by 7.9% at Re=40, which is larger than any '
@@ -242,7 +244,7 @@ function physicsRegime(spec: CaseSpec): Check[] {
   const onset = CYLINDER_3D_ONSET_RE;
   let status: Check['status'];
   let note: string;
-  if (spec.body!.kind === 'circle') {
+  if (spec.body && spec.body.kind === 'circle') {
     status = re < onset ? 'OK' : 'UNVALIDATED';
     note = 'the real wake becomes three-dimensional above this Re, so a converged '
       + '2D answer here is answering a different question';
@@ -370,8 +372,8 @@ function actuatorDisc(spec: CaseSpec, h: number): Check[] {
 }
 
 function sectionRegime(spec: CaseSpec): Check[] {
-  const body = spec.body!;
-  if (body.kind !== 'naca' && body.kind !== 'polygon') return [];
+  const body = spec.body;
+  if (!body || (body.kind !== 'naca' && body.kind !== 'polygon')) return [];
   const poly = contour(body)!;
   let lo = Infinity;
   let hi = -Infinity;
@@ -394,6 +396,31 @@ function sectionRegime(spec: CaseSpec): Check[] {
   }];
 }
 
+function planView(spec: CaseSpec): Check[] {
+  if (spec.view !== 'top') return [];
+  return [{
+    id: 'plan_view',
+    status: 'UNVALIDATED',
+    measured: null,
+    threshold: 'a top slice is a picture; no coefficient out of it is a '
+      + 'configuration coefficient',
+    note: 'fuselage width, a fin section and the shape of the prop wash are all '
+      + 'in this plane and are worth looking at. A wing\'s lift is not - it acts '
+      + 'out of plane here - so nothing in a top view is the aircraft\'s lift or '
+      + 'drag. The fin is the trap: 2D is an infinite span, a fin runs an aspect '
+      + 'ratio of about 1.2 to 1.8, and the 2D side-force slope is 3.6 to 2.6 '
+      + 'times too high across that range. No Cn_beta and no directional '
+      + 'stability verdict comes out of here',
+    ref: "Helmbold's low-aspect-ratio slope, 2*pi*A/(2 + sqrt(A^2 + 4)), against "
+      + 'the 2D 2*pi: 3.61 at A=1.2 and 2.61 at A=1.8, recomputed in '
+      + 'tests/test_checks.py. A fuselage and a tailplane end-plate the fin and '
+      + 'raise its effective A, so that range is a ceiling and not an estimate. '
+      + 'Strip theory, the usual way of stacking 2D sections into a surface, is '
+      + 'held to the same limit - unswept and high aspect ratio - and its '
+      + 'accuracy there is attributed in part to cancelling errors',
+  }];
+}
+
 function multiBody(spec: CaseSpec): Check[] {
   const n = bodies(spec).length;
   if (n <= 1) return [];
@@ -401,11 +428,17 @@ function multiBody(spec: CaseSpec): Check[] {
     id: 'multi_body',
     status: 'UNVALIDATED',
     measured: n,
-    threshold: 'one body, or per-body forces which are not implemented',
-    note: 'the flow is solved over the union and the picture is right; the '
-      + "coefficients are the summed force over the primary body's reference "
-      + 'length, which is not a quantity to compare against anything',
-    ref: 'own limitation',
+    threshold: 'one body, or per-body coefficients read in place of the total',
+    note: 'the flow is solved over the union and the picture is right. Each body '
+      + 'reports its own Cd and Cl over its own reference length, in '
+      + 'scalars.per_body and series.cd_body, and those are the numbers to '
+      + 'read. The top-level pair is the summed force over the primary body\'s '
+      + 'reference length, which is not a quantity to compare against anything '
+      + 'and is kept because it is what the force history is',
+    ref: 'own limitation. Each cell of the penalisation goes to the body it is '
+      + 'furthest inside, which is unambiguous while the bodies are apart and '
+      + 'arbitrary where they overlap; tests/test_perbody.py pins both. No '
+      + 'two-body configuration here has been held against a published one',
   }];
 }
 
@@ -417,6 +450,7 @@ export function assess(a: AssessArgs): Validity {
   if (spec.kind === 'cavity') return { verdict: worst(checks), checks };
 
   // same order as validity.py, test_crosscheck.py compares by position
+  checks.push(...planView(spec));
   checks.push(...multiBody(spec));
   checks.push(...actuatorDisc(spec, cellSize(spec)));
   checks.push(...sectionRegime(spec));

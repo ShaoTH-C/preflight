@@ -215,6 +215,57 @@ def test_a_case_without_discs_says_nothing_about_them():
     assert "disc_resolution" not in got
 
 
+def disc_only(span=1.0, n=N, lx=10.0, ly=6.0):
+    return CaseSpec(
+        name="bare disc", kind="external",
+        domain=Domain(lx=lx, ly=ly, nx=int(lx * n), ny=int(ly * n)),
+        flow=Flow(re=200.0, u_inf=1.0),
+        time=Time(t_end=1.0, t_stats_start=0.0),
+        numerics=Numerics(trigger_amp=0.0),
+        disks=[Disk(x=4.0, y=ly / 2, span=span, ct=0.45)],
+    )
+
+
+def test_a_disc_with_no_body_runs():
+    spec = disc_only()
+    s = Solver(spec)
+    assert s.h_ref == spec.disks[0].span, "the span is the only length there is"
+    assert s.kick is None and s.n_bodies == 0
+    assert not s.chi_u.any(), "nothing to penalise"
+
+    for _ in range(50):
+        fx, fy = s.step()
+    assert fx == 0.0 and fy == 0.0, "no body, so the penalisation removes nothing"
+    assert s.fx_body == [] and s.fy_body == []
+    assert s.u[int(4.5 / s.h), s.ny // 2] > 1.0
+
+
+def test_a_bare_disc_reports_a_sane_check_table():
+    got = checks(disc_only())
+    assert {"actuator_disc", "disc_resolution", "physics_regime", "cfl",
+            "diffusion_number", "divergence"} <= set(got)
+    assert not ({"resolution_body", "resolution_bl", "blockage", "domain_upstream",
+                 "domain_downstream", "section_regime", "multi_body",
+                 "geometry"} & set(got))
+    assert got["physics_regime"].status == "UNVALIDATED"
+    assert "not in the reference set" in got["physics_regime"].note
+
+
+def test_a_bare_disc_run_produces_a_result():
+    from wakelab import cases
+
+    spec = disc_only()
+    spec.time.t_end, spec.time.t_stats_start = 2.0, 1.0
+    r = cases.run(spec)
+    assert r.scalars.cd_mean == 0.0, "the thrust is not the drag on a body"
+    assert r.scalars.per_body is None and r.series.cd_body is None
+    assert r.scalars.recirc_len is None, "measured from a body that is not there"
+
+    got = {c.id: c for c in r.validity.checks}
+    assert got["actuator_disc"].status == "UNVALIDATED", "no run clears the model"
+    assert got["statistics"].status == "INVALID"
+
+
 def test_the_disc_checks_carry_a_threshold_and_a_source():
     got = checks(case([Disk(x=4.0, y=3.0, span=1.0, ct=0.45)]))
     for cid in ("actuator_disc", "disc_resolution"):
