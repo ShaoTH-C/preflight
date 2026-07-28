@@ -87,6 +87,52 @@ def test_the_disc_spread_numbers_agree_with_each_other():
     assert f"6 that {spread[1]}% is not" in check.ref
 
 
+def test_the_domain_bands_are_measured_on_the_worst_body_not_the_first():
+    from contract.contracts import Body, CaseSpec, Domain, Flow, Time
+    from wakelab import validity
+
+    def assess(extra):
+        spec = CaseSpec(
+            name="tandem", kind="external",
+            domain=Domain(lx=20.0, ly=12.0, nx=320, ny=192),
+            body=Body(kind="circle", x=6.0, y=6.0, d=1.0),
+            extra=extra,
+            flow=Flow(re=100.0, u_inf=1.0),
+            time=Time(t_end=1.0, t_stats_start=0.0),
+        )
+        return {c.id: c for c in validity.assess(
+            spec, max_cfl=0.4, max_div=1e-12, diffusion_number=0.08).checks}
+
+    alone = assess(None)
+    assert alone["domain_downstream"].measured == 14.0
+    assert alone["domain_downstream"].status == "OK"
+
+    pair = assess([Body(kind="circle", x=14.0, y=6.0, d=1.0)])
+    assert pair["domain_downstream"].measured == 6.0
+    assert pair["domain_downstream"].status == "INVALID"
+    assert "the worst body" in pair["domain_downstream"].note
+    assert "the worst body" not in alone["domain_downstream"].note
+
+
+def test_the_worst_body_is_the_worst_ratio_not_the_nearest_edge():
+    from contract.contracts import Body, CaseSpec, Domain, Flow, Time
+    from wakelab import validity
+
+    spec = CaseSpec(
+        name="ratio", kind="external",
+        domain=Domain(lx=40.0, ly=24.0, nx=640, ny=384),
+        body=Body(kind="circle", x=5.0, y=12.0, d=0.5),
+        extra=[Body(kind="circle", x=6.0, y=12.0, d=1.0)],
+        flow=Flow(re=100.0, u_inf=1.0),
+        time=Time(t_end=1.0, t_stats_start=0.0),
+    )
+    got = {c.id: c for c in validity.assess(
+        spec, max_cfl=0.4, max_div=1e-12, diffusion_number=0.08).checks}
+
+    assert got["domain_upstream"].measured == 6.0
+    assert got["blockage"].measured == pytest.approx(1.0 / 24)
+
+
 def test_a_top_view_never_reads_ok():
     from contract.contracts import Body, CaseSpec, Domain, Flow, Time
     from wakelab import validity

@@ -78,26 +78,30 @@ function resolution(spec: CaseSpec, h: number): Check[] {
 
 function domain(spec: CaseSpec): Check[] {
   if (!spec.body) return [];
-  const d = spec.body.d;
   const dom = spec.domain;
-  const downstream = (dom.lx - spec.body.x) / d;
+  const all = bodies(spec);
+  const blockage = Math.max(...all.map((b) => b.d / dom.ly));
+  const upstream = Math.min(...all.map((b) => b.x / b.d));
+  const downstream = Math.min(...all.map((b) => (dom.lx - b.x) / b.d));
+  const worst = all.length === 1 ? '' : ' (the worst body, not the first)';
+
   return [
     {
       id: 'blockage',
-      status: band(d / dom.ly, 0.05, 0.10, false),
-      measured: d / dom.ly,
+      status: band(blockage, 0.05, 0.10, false),
+      measured: blockage,
       threshold: '<=5% of the channel height (<=10% marginal)',
-      note: 'confinement accelerates the flow past the body and inflates Cd',
+      note: 'confinement accelerates the flow past the body and inflates Cd' + worst,
       ref: 'standard wind-tunnel blockage practice',
     },
     {
       id: 'domain_upstream',
-      status: band(spec.body.x / d, 8.0, 6.0, true),
-      measured: spec.body.x / d,
+      status: band(upstream, 8.0, 6.0, true),
+      measured: upstream,
       threshold: '>=8 d ahead of the body (>=6 marginal)',
       note: "the inlet must sit outside the body's upstream influence; moving it "
         + 'from 4 d to 8 d moved Cd by 7.9% at Re=40, which is larger than any '
-        + 'other domain effect measured here',
+        + 'other domain effect measured here' + worst,
       ref: 'bench, Re=40 12 cells/d ly=16: Cd 1.788 at 4 d vs 1.646 at 8 d. Only '
         + 'those two distances were tried, so 8 d is where it was measured, not '
         + 'where it was shown to stop mattering',
@@ -107,7 +111,7 @@ function domain(spec: CaseSpec): Check[] {
       status: band(downstream, 10.0, 8.0, true),
       measured: downstream,
       threshold: '>=10 d behind the body (>=8 marginal)',
-      note: 'a short tail lets the outflow condition reach back into the wake',
+      note: 'a short tail lets the outflow condition reach back into the wake' + worst,
       ref: 'bench/converge.py length study, Re=100 16 cells/d: Cd 1.3830 / 1.3840 / '
         + '1.3839 / 1.3839 at 10 / 14 / 22 / 34 d, identical past 14 d and within '
         + '0.07% at 10 d. Steady Re=40 is looser still, 0.03% at 8 d',

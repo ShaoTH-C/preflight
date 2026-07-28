@@ -68,34 +68,39 @@ def _domain(spec):
     if spec.body is None:
         return
 
-    d, dom = spec.body.d, spec.domain
+    dom = spec.domain
+    # the worst body for each check, in its own diameters
+    blockage = max(b.d / dom.ly for b in spec.bodies)
+    upstream = min(b.x / b.d for b in spec.bodies)
+    downstream = min((dom.lx - b.x) / b.d for b in spec.bodies)
+    worst = "" if len(spec.bodies) == 1 else " (the worst body, not the first)"
+
     yield Check(
         id="blockage",
-        status=_band(d / dom.ly, 0.05, 0.10, False),
-        measured=float(d / dom.ly),
+        status=_band(blockage, 0.05, 0.10, False),
+        measured=float(blockage),
         threshold="<=5% of the channel height (<=10% marginal)",
-        note="confinement accelerates the flow past the body and inflates Cd",
+        note="confinement accelerates the flow past the body and inflates Cd" + worst,
         ref="standard wind-tunnel blockage practice",
     )
     yield Check(
         id="domain_upstream",
-        status=_band(spec.body.x / d, 8.0, 6.0, True),
-        measured=float(spec.body.x / d),
+        status=_band(upstream, 8.0, 6.0, True),
+        measured=float(upstream),
         threshold=">=8 d ahead of the body (>=6 marginal)",
         note="the inlet must sit outside the body's upstream influence; moving it "
              "from 4 d to 8 d moved Cd by 7.9% at Re=40, which is larger than any "
-             "other domain effect measured here",
+             "other domain effect measured here" + worst,
         ref="bench, Re=40 12 cells/d ly=16: Cd 1.788 at 4 d vs 1.646 at 8 d. Only "
             "those two distances were tried, so 8 d is where it was measured, not "
             "where it was shown to stop mattering",
     )
-    downstream = (dom.lx - spec.body.x) / d
     yield Check(
         id="domain_downstream",
         status=_band(downstream, 10.0, 8.0, True),
         measured=float(downstream),
         threshold=">=10 d behind the body (>=8 marginal)",
-        note="a short tail lets the outflow condition reach back into the wake",
+        note="a short tail lets the outflow condition reach back into the wake" + worst,
         ref="bench/converge.py length study, Re=100 16 cells/d: Cd 1.3830 / 1.3840 / "
             "1.3839 / 1.3839 at 10 / 14 / 22 / 34 d, identical past 14 d and within "
             "0.07% at 10 d. Steady Re=40 is looser still, 0.03% at 8 d",
