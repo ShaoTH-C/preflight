@@ -19,7 +19,7 @@ export interface PanelData {
   maxDiv: number | null;
   maxCfl: number | null;
   triggerT: number;
-  refKind: 'frontal' | 'chord';
+  refKind: 'frontal' | 'chord' | null;
   refLength: number;
   keepsImpulsiveStart: boolean;
   keepsTrigger: boolean;
@@ -245,8 +245,15 @@ export class Panel {
   private renderResults(d: PanelData) {
     const checks = d.validity.checks;
     const s = d.stats;
-    const sym = d.refKind === 'chord' ? 'c' : 'H';
-    const name = d.refKind === 'chord' ? 'chord' : 'frontal height';
+    const sym = d.refKind === 'chord' ? 'c' : d.refKind === 'frontal' ? 'H' : 'span';
+    const name = d.refKind === 'chord' ? 'chord'
+      : d.refKind === 'frontal' ? 'frontal height' : 'disc span';
+    const divisor = d.refKind === null
+      ? `There is no body, so these are the force on nothing and read zero. The ${sym}`
+        + ` = ${num(d.refLength)} d they divide by is the disc span, the only length`
+        + ' in the problem.'
+      : `Coefficients divide by ${sym} = ${num(d.refLength)} d, the ${name},`
+        + ' chosen by body kind.';
 
     const rows: HTMLTableRowElement[] = [];
     const line = (
@@ -273,8 +280,7 @@ export class Panel {
         ], ['name', 'num', undefined, 'dim']));
       }
       body(this.resultTable).replaceChildren(...rows);
-      this.resultNote.textContent =
-        `Coefficients divide by ${sym} = ${num(d.refLength)} d, the ${name}, chosen by body kind.`;
+      this.resultNote.textContent = divisor;
       return;
     }
 
@@ -307,8 +313,7 @@ export class Panel {
       return `${GATE_LABEL[k]} ${failed.length}/${gates.length}`;
     }).join(', ');
     this.resultNote.textContent =
-      `Coefficients divide by ${sym} = ${num(d.refLength)} d, the ${name}, chosen by body kind.`
-      + ` Gating checks not OK: ${gateNote}. Which ones is in the table below.`;
+      `${divisor} Gating checks not OK: ${gateNote}. Which ones is in the table below.`;
   }
 
   private renderPerBody(d: PanelData) {

@@ -136,7 +136,7 @@ function rawReport(summary: ReturnType<typeof stats>): string {
   if (!rig) return '';
   const { solver } = rig;
   const s = solver.spec;
-  const b = s.body!;
+  const b = s.body;
   const pad = (k: string) => k.padEnd(16, ' ');
   const lines = [
     `case            ${s.name}`,
@@ -159,8 +159,9 @@ function rawReport(summary: ReturnType<typeof stats>): string {
     `${pad('view')}${s.view === 'top' ? 'top, a horizontal slice: no wing lift in plane'
       : 'side, a vertical slice'}`,
     `${pad('angles')}${s.view === 'top' ? 'positive is nose left (yaw)' : 'positive is nose up'}`,
-    `${pad('reference')}${refKind(b)} = ${solver.hRef.toFixed(6)} d`
-      + `${s.extra?.length ? ', the primary body only' : ''}`,
+    `${pad('reference')}${b ? `${refKind(b)} = ${solver.hRef.toFixed(6)} d`
+      + `${s.extra?.length ? ', the primary body only' : ''}`
+      : `disc span = ${solver.hRef.toFixed(6)} d, there being no body`}`,
     ...(rig.refs.length > 1 ? rig.refs.map((r, k) => `${pad(k === 0 ? '  per body' : '')}`
       + `${r.label}: ${r.refKind} = ${r.refLength.toFixed(6)} d`) : []),
     '',
@@ -265,7 +266,7 @@ function refresh() {
     maxDiv,
     maxCfl,
     triggerT: solver.spec.numerics.trigger_t,
-    refKind: refKind(solver.spec.body!),
+    refKind: solver.spec.body ? refKind(solver.spec.body) : null,
     refLength: solver.hRef,
     keepsImpulsiveStart: series.length > 0 && series.from(tStatsStart) === 0
       && series.t[0] <= 1.5 * solver.dt,

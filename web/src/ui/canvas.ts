@@ -451,16 +451,16 @@ export class FieldView {
     const { thin, long } = this.bodySpan();
     const toPx = (v: number) => (v * this.cam.scale) / this.dpr();
     const thinPx = toPx(thin);
-    const size = `body ${Math.round(toPx(long))} x ${Math.round(thinPx)} px`;
+    const size = bodies(this.spec!).length === 0 ? ''
+      : `body ${Math.round(toPx(long))} x ${Math.round(thinPx)} px`
+        + (thinPx < UNREADABLE_PX ? ', too few across to show a shape at this zoom' : '');
 
     this.legend.textContent = [
       `${field}: ${scale}`,
       `zoom ${(this.cam.scale / this.fitScale).toFixed(2)}x`,
       density,
       barLabel ? `rule = ${barLabel}` : '',
-      thinPx < UNREADABLE_PX
-        ? `${size}, too few across to show a shape at this zoom`
-        : size,
+      size,
     ].filter(Boolean).join(', ');
   }
 }

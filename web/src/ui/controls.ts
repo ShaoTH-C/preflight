@@ -269,7 +269,8 @@ function fromQuery(): Settings {
     const k = readDisk(q.get(`k${i}`)!, lx, ly);
     if (k) s.disks.push(k);
   }
-  if (s.bodies.length > 0) return s;
+  // a disc-only link has no b1
+  if (q.has('b1') || q.has('k1')) return s;
 
   // links from before the lists
   const shape = q.get('shape');
@@ -421,6 +422,7 @@ export class Controls {
   private diskUis: ItemUi[] = [];
   private painters: (() => void)[] = [];
   private viewNote: HTMLParagraphElement;
+  private noBodies: HTMLParagraphElement;
   private sweepRow: Row;
 
   constructor(host: HTMLElement) {
@@ -460,6 +462,10 @@ export class Controls {
 
     const bodyGroup = group(host, 'Bodies');
     this.bodyHost = el('div');
+    this.noBodies = el('p', 'hint',
+      'no body: the discs act on open flow. There is no surface, so nothing here'
+      + ' has a drag, and the checks that measure one do not appear.');
+    bodyGroup.append(this.noBodies);
     const addBody = el('button', 'add', 'add body');
     addBody.onclick = () => {
       s.bodies.push(addedBody(s));
@@ -576,13 +582,15 @@ export class Controls {
     const b = () => s.bodies[index];
     const root = el('div', 'item');
     const primary = index === 0;
+    // lRef needs a body or a disc
+    const removable = s.bodies.length > 1 || s.disks.length > 0;
     root.append(this.head(
       primary ? 'body 1 (primary)' : `body ${index + 1}`,
-      primary ? null : () => {
+      removable ? () => {
         s.bodies.splice(index, 1);
         this.rebuildLists();
         this.commit('rebuild');
-      },
+      } : null,
     ));
 
     const kinds: [string, string][] = [
@@ -703,11 +711,12 @@ export class Controls {
     const s = this.settings;
     const k = () => s.disks[index];
     const root = el('div', 'item');
-    root.append(this.head(`disc ${index + 1}`, () => {
+    const removable = s.disks.length > 1 || s.bodies.length > 0;
+    root.append(this.head(`disc ${index + 1}`, removable ? () => {
       s.disks.splice(index, 1);
       this.rebuildLists();
       this.commit('rebuild');
-    }));
+    } : null));
 
     const live = () => this.paint();
     const settled = () => this.commit('rebuild');
@@ -798,6 +807,7 @@ export class Controls {
     for (const p of this.painters) p();
     for (const u of [...this.bodyUis, ...this.diskUis]) u.refresh();
 
+    this.noBodies.hidden = s.bodies.length > 0;
     this.viewNote.hidden = s.view === 'side';
     this.viewNote.textContent = 'a horizontal cut through the aircraft. Fuselage widths, a'
       + ' fin section and prop wash are in this plane; a wing\'s lift is not, and nothing'
