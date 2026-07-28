@@ -65,6 +65,28 @@ def test_the_plan_view_slope_factors_are_the_helmbold_formula():
     assert check.status == "UNVALIDATED"
 
 
+def test_the_disc_spread_numbers_agree_with_each_other():
+    spans = (4, 6, 8, 12, 16, 24)
+    spread = (4.9, 3.2, 2.4, 1.6, 1.2, 0.9)
+    product = (0.196, 0.192, 0.190, 0.193, 0.199, 0.216)
+
+    check = {c.id: c for c in CHECKS}["disc_resolution"]
+    assert " / ".join(str(n) for n in spans) + " cells" in check.ref
+    assert " / ".join(str(s) for s in spread) + "% of the" in check.ref
+    assert " / ".join(f"{p:.3f}" for p in product) in check.ref
+
+    for n, s, p in zip(spans, spread, product):
+        assert p == pytest.approx(s / 100 * n, abs=0.05 / 100 * n), f"span {n}"
+
+    assert min(product) == product[2], "shallowest at 8 cells"
+    assert max(product) == product[-1], "worst at the widest disc"
+    assert f"between {min(product) * 100:.0f} and {max(product) * 100:.0f}%" \
+        in check.note
+
+    assert f"12 is the choice that {spread[3]}% is tolerable" in check.ref
+    assert f"6 that {spread[1]}% is not" in check.ref
+
+
 def test_a_top_view_never_reads_ok():
     from contract.contracts import Body, CaseSpec, Domain, Flow, Time
     from wakelab import validity

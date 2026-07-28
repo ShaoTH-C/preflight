@@ -273,21 +273,29 @@ def _actuator_disc(spec, h):
         measured=float(span),
         threshold=">=12 cells across the shortest disc's span (>=6 marginal)",
         note="a segment this short is a handful of point forces, and the induction "
-             "depends on where those points fall inside a cell by roughly 18%/N of "
-             "itself at a span of N cells. The total thrust does not move - the "
-             "source is scaled to it - so this is the shape of the loading and "
-             f"nothing else. The thinnest disc here is {thickness:.2g} cells thick; "
-             "under one cell the force spreads over about a cell whatever thickness "
-             "was asked for",
-        ref="own study, a ct=0.4 disc at Re=200 in a 16x10 d channel run to steady, "
-            "slid through one cell while watching the induction at it. At a fixed 16 "
-            "cells per d the spread is 4.5 / 2.9 / 2.1 / 1.4 / 1.1 / 0.8% of the "
-            "induction at a span of 4 / 6 / 8 / 12 / 16 / 24 cells, which is 18%/N "
-            "across the whole range: there is no knee to hang a threshold on, so 12 "
-            "is the choice that 1.5% is tolerable and 6 that 3% is not. Refining the "
-            "grid at fixed span instead leaves the induction 5.3 / 1.9 / 0.94 / 0.37% "
-            "off the 32-cell value at 4 / 6 / 8 / 12 cells, but that moves h and the "
-            "span in cells together and its own placement scatter comes out unordered",
+             "depends on where those points fall inside a cell by roughly 0.2/N of "
+             "itself at a span of N cells - measured between 19 and 22% over N, "
+             "worst at the widest disc. The total thrust does not move - the source "
+             "is scaled to it - so this is the shape of the loading and nothing "
+             f"else. The thinnest disc here is {thickness:.2g} cells thick; under "
+             "one cell the force spreads over about a cell whatever thickness was "
+             "asked for",
+        ref="own study, bench/disc.py span and phase, a ct=0.4 disc at Re=200 in a 16x10 d "
+            "channel run to steady, slid through one cell while watching the "
+            "induction at it. At a fixed 16 cells per d the spread is 4.9 / 3.2 / "
+            "2.4 / 1.6 / 1.2 / 0.9% of the induction at a span of 4 / 6 / 8 / 12 / "
+            "16 / 24 cells. Times the span that is 0.196 / 0.192 / 0.190 / 0.193 / "
+            "0.199 / 0.216, so it is not one constant over N: shallowest around 8 to "
+            "12 cells and rising at both ends. The spread is a max minus a min over "
+            "the sub-cell offset, so sampling can only understate it; these are 32 "
+            "offsets per span, where 16 offsets sit up to 2.5% lower and 4 and 8 "
+            "offsets agree with each other to the digit while sitting 7 to 11% lower "
+            "still, which is what a plateau that is not convergence looks like. No "
+            "knee anywhere in the range, so 12 is the choice that 1.6% is tolerable "
+            "and 6 that 3.2% is not. Refining the grid at fixed span instead leaves "
+            "the induction 5.3 / 1.9 / 0.94 / 0.37% off the 32-cell value at 4 / 6 / "
+            "8 / 12 cells, but that moves h and the span in cells together and its "
+            "own placement scatter comes out unordered",
     )
 
 
@@ -347,7 +355,11 @@ def _physics_regime(spec):
     )
 
 
-def _leakage(leak_max, leak_mean, u_inf):
+def _leakage(spec, leak_max, leak_mean, u_inf):
+    # Nothing to leak through, and a measured zero would read OK
+    if not spec.bodies:
+        return
+
     # Listed even when unsampled, a missing check looks like a passed one
     rel = None if leak_max is None else leak_max / u_inf
     mean_note = ""
@@ -390,7 +402,7 @@ def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
     checks += list(_domain(spec))
     if area_nominal:
         checks += list(_geometry(area_raster, area_nominal))
-    checks += list(_leakage(leak_max, leak_mean, spec.flow.u_inf))
+    checks += list(_leakage(spec, leak_max, leak_mean, spec.flow.u_inf))
     checks += list(_statistics(cycles, peak_fraction, steady))
     checks += list(_force_consistency(cd_pen, cd_cv))
     return Validity.of(checks)

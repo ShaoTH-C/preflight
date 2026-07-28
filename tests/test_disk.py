@@ -245,10 +245,16 @@ def test_a_bare_disc_reports_a_sane_check_table():
     assert {"actuator_disc", "disc_resolution", "physics_regime", "cfl",
             "diffusion_number", "divergence"} <= set(got)
     assert not ({"resolution_body", "resolution_bl", "blockage", "domain_upstream",
-                 "domain_downstream", "section_regime", "multi_body",
-                 "geometry"} & set(got))
+                 "domain_downstream", "section_regime", "multi_body", "geometry",
+                 "body_leakage"} & set(got))
     assert got["physics_regime"].status == "UNVALIDATED"
     assert "not in the reference set" in got["physics_regime"].note
+
+    from wakelab import validity
+
+    v = validity.assess(disc_only(), max_cfl=0.4, max_div=1e-12,
+                        diffusion_number=0.08, leak_max=0.0, leak_mean=0.0)
+    assert "body_leakage" not in {c.id for c in v.checks}
 
 
 def test_a_bare_disc_run_produces_a_result():
@@ -263,6 +269,7 @@ def test_a_bare_disc_run_produces_a_result():
 
     got = {c.id: c for c in r.validity.checks}
     assert got["actuator_disc"].status == "UNVALIDATED", "no run clears the model"
+    assert "body_leakage" not in got, "there is no body for anything to leak into"
     assert got["statistics"].status == "INVALID"
 
 
