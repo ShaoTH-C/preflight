@@ -116,8 +116,8 @@ def test_model_reproduces_the_readme_numbers(capsys):
     payload = json.loads(out.out)
     assert code == EXIT_OK
     assert payload["trustworthy"]
-    assert payload["short_period"]["wn_rad_s"] == pytest.approx(1.7155, abs=5e-4)
-    assert payload["short_period"]["zeta"] == pytest.approx(0.4502, abs=5e-4)
+    assert payload["short_period"]["wn_rad_s"] == pytest.approx(1.7145, abs=5e-4)
+    assert payload["short_period"]["zeta"] == pytest.approx(0.4384, abs=5e-4)
 
 
 def test_model_exits_nonzero_when_the_verdict_is_unknowable(capsys):

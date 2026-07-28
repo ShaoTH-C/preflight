@@ -106,15 +106,24 @@ def trim(model: str, altitude_ft: float, kcas: float, gamma_deg: float = 0.0):
     return fdm, x0, u0, fdm["position/h-sl-ft"]
 
 
-def _evaluate(fdm, x, u, alt_ft):
+def _drive(fdm, axes, x, u, alt_ft, integrate_step):
+    # integrate_step=True reads one run() late, an O(dt) error the tests measure
     fdm["ic/h-sl-ft"] = alt_ft
-    for (icp, _, _), v in zip(LONGITUDINAL_AXES, x, strict=True):
+    for (icp, _, _), v in zip(axes, x, strict=True):
         fdm[icp] = float(v)
     fdm["propulsion/set-running"] = -1
+    if not integrate_step:
+        for k, v in u.items():
+            fdm[k] = v
     fdm.run_ic()
-    for k, v in u.items():
-        fdm[k] = v
-    fdm.run()
+    if integrate_step:
+        for k, v in u.items():
+            fdm[k] = v
+        fdm.run()
+
+
+def _evaluate(fdm, x, u, alt_ft, integrate_step: bool = False):
+    _drive(fdm, LONGITUDINAL_AXES, x, u, alt_ft, integrate_step)
     achieved = np.array([fdm[p] for _, p, _ in LONGITUDINAL_AXES])
     phi = fdm["attitude/phi-rad"]
     xdot = np.array([
@@ -127,9 +136,10 @@ def _evaluate(fdm, x, u, alt_ft):
 
 
 def linearize(model: str, altitude_ft: float, kcas: float, gamma_deg: float = 0.0,
-              step_scale: float = 1.0, elevator_step: float = 5e-3) -> LinearizationResult:
+              step_scale: float = 1.0, elevator_step: float = 5e-3,
+              integrate_step: bool = False) -> LinearizationResult:
     fdm, x0, u0, alt0 = trim(model, altitude_ft, kcas, gamma_deg)
-    _, f0, phi0 = _evaluate(fdm, x0, u0, alt0)
+    _, f0, phi0 = _evaluate(fdm, x0, u0, alt0, integrate_step)
 
     cols = []
     for j, (_, _, hbase) in enumerate(LONGITUDINAL_AXES):
@@ -137,8 +147,8 @@ def linearize(model: str, altitude_ft: float, kcas: float, gamma_deg: float = 0.
         xp, xm = x0.copy(), x0.copy()
         xp[j] += h
         xm[j] -= h
-        ap, fp, _ = _evaluate(fdm, xp, u0, alt0)
-        am, fm, _ = _evaluate(fdm, xm, u0, alt0)
+        ap, fp, _ = _evaluate(fdm, xp, u0, alt0, integrate_step)
+        am, fm, _ = _evaluate(fdm, xm, u0, alt0, integrate_step)
         dx = ap[j] - am[j]                       # achieved, can differ from the commanded 2h
         if abs(dx) < 1e-12:
             raise RuntimeError(
@@ -152,8 +162,8 @@ def linearize(model: str, altitude_ft: float, kcas: float, gamma_deg: float = 0.
     up[ELEVATOR] += elevator_step
     um = dict(u0)
     um[ELEVATOR] -= elevator_step
-    _, bp, _ = _evaluate(fdm, x0, up, alt0)
-    _, bm, _ = _evaluate(fdm, x0, um, alt0)
+    _, bp, _ = _evaluate(fdm, x0, up, alt0, integrate_step)
+    _, bm, _ = _evaluate(fdm, x0, um, alt0, integrate_step)
     B = ((bp - bm) / (2 * elevator_step)).reshape(4, 1)
 
     notes = []
