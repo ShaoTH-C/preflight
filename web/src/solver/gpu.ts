@@ -50,6 +50,7 @@ export class GpuSolver {
   readonly hRef: number;
   readonly hRefBody: number[];
   readonly errors: string[] = [];
+  adapterName = '';
 
   t = 0;
   steps = 0;
@@ -97,11 +98,15 @@ export class GpuSolver {
 
   static async create(spec: CaseSpec, maxSteps = 512): Promise<GpuSolver> {
     if (spec.kind !== 'external') throw new Error('the gpu solver only does external cases');
-    const adapter = await navigator.gpu?.requestAdapter();
+    // Dual-GPU laptops hand out the slow one by default
+    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('no WebGPU adapter');
     const device = await adapter.requestDevice();
 
     const s = new GpuSolver(device, spec, maxSteps);
+    const info = adapter.info;
+    s.adapterName = [info?.description || info?.device || info?.architecture,
+      info?.vendor].filter(Boolean).join(', ') || 'adapter unnamed';
     // Without this a validation error only shows up as zeros
     device.addEventListener('uncapturederror', (e) => {
       s.errors.push((e as GPUUncapturedErrorEvent).error.message);

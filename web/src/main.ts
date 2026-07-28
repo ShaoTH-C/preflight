@@ -130,7 +130,8 @@ function status() {
   }
   statusEl.textContent = `t = ${s.t.toFixed(3)} · step ${s.steps}`
     + ` · ${stepsPerSecond > 0 ? `${stepsPerSecond.toFixed(0)} steps/s` : 'idle'}`
-    + ` · ${running ? 'running' : 'paused'}`;
+    + ` · ${running ? 'running' : 'paused'}`
+    + (rig ? ` · on ${rig.solver.adapterName}` : '');
 }
 
 function rawReport(summary: ReturnType<typeof stats>): string {
@@ -142,6 +143,7 @@ function rawReport(summary: ReturnType<typeof stats>): string {
   const lines = [
     `case            ${s.name}`,
     `solver          wakelab webgpu, red-black SOR to a fixed budget`,
+    `adapter         ${solver.adapterName}`,
     '',
     `${pad('grid')}${s.domain.nx} x ${s.domain.ny} = ${s.domain.nx * s.domain.ny} cells`,
     `${pad('h')}${cellSize(s).toExponential(4)} d`,
