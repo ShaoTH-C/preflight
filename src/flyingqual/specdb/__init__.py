@@ -97,6 +97,7 @@ class ScalarRequirement:
     category: str
     aircraft_class: tuple[str, ...]
     provenance: Provenance
+    flight_phases: tuple[str, ...] | None = None
     note: str = ""
     disputed: bool = False
     dispute_note: str = ""
@@ -114,15 +115,26 @@ class ScalarRequirement:
             raise SpecError(f"{self.metric}: lo={self.lo} exceeds hi={self.hi}")
         if self.disputed and not self.dispute_note.strip():
             raise SpecError(f"{self.metric}: disputed=True requires a dispute_note")
+        if self.flight_phases is not None:
+            if not self.flight_phases:
+                raise SpecError(f"{self.metric}: flight_phases must name a phase, or be None "
+                                "for a row stated across the whole category")
+            for p in self.flight_phases:
+                if not str(p).strip():
+                    raise SpecError(f"{self.metric}: blank flight phase name")
 
     def contains(self, value: float) -> bool:
         if self.lo is not None and value < self.lo:
             return False
         return not (self.hi is not None and value > self.hi)
 
-    def applies_to(self, category: str, aircraft_class: str) -> bool:
+    def applies_to(self, category: str, aircraft_class: str,
+                   flight_phase: str | None = None) -> bool:
+        # no phase given means unknown, so the restricted rows stay in
         cat_ok = self.category == "*" or self.category == category
-        return cat_ok and _class_matches(self.aircraft_class, aircraft_class)
+        phase_ok = (self.flight_phases is None or flight_phase is None
+                    or flight_phase in self.flight_phases)
+        return cat_ok and phase_ok and _class_matches(self.aircraft_class, aircraft_class)
 
     def __repr__(self) -> str:
         lo = "-inf" if self.lo is None else f"{self.lo:g}"
@@ -447,18 +459,20 @@ def _build_scalars() -> tuple[ScalarRequirement, ...]:
 
     dr = _prov("3.3.1.1", 22, "Table VI, minimum Dutch roll frequency and damping")
     for level, cat, classes, z, zw, wn in _DUTCH_ROLL:
+        restricted = z == 0.40
+        phases = ("CO", "GA") if restricted else None
         extra = ("Category A CO and GA flight phases only; the governing damping requirement "
-                 "is whichever yields the larger zeta_d.") if z == 0.40 else ""
+                 "is whichever yields the larger zeta_d.") if restricted else ""
         out.append(ScalarRequirement(metric="zeta_d", lo=z, hi=None, units="-", level=level,
                                      category=cat, aircraft_class=classes, provenance=dr,
-                                     note=extra))
+                                     flight_phases=phases, note=extra))
         if zw is not None:
             out.append(ScalarRequirement(metric="zeta_d_wn_d", lo=zw, hi=None, units="rad/s",
                                          level=level, category=cat, aircraft_class=classes,
-                                         provenance=dr, note=extra))
+                                         provenance=dr, flight_phases=phases, note=extra))
         out.append(ScalarRequirement(metric="wn_d", lo=wn, hi=None, units="rad/s", level=level,
                                      category=cat, aircraft_class=classes, provenance=dr,
-                                     note=extra))
+                                     flight_phases=phases, note=extra))
 
     rm = _prov("3.3.1.2", 23, "Table VII, maximum roll-mode time constant")
     for level, cat, classes, tau in _ROLL_MODE:
@@ -484,8 +498,8 @@ def _build_scalars() -> tuple[ScalarRequirement, ...]:
 SCALAR_REQUIREMENTS: tuple[ScalarRequirement, ...] = _build_scalars()
 
 
-def _specificity(r: ScalarRequirement) -> int:
-    return (r.category != "*") + ("*" not in r.aircraft_class)
+def _specificity(r: ScalarRequirement) -> tuple[int, bool]:
+    return (r.category != "*") + ("*" not in r.aircraft_class), r.flight_phases is not None
 
 
 def _width(r: ScalarRequirement) -> float:
@@ -498,12 +512,19 @@ def levels_defined(metric: str) -> frozenset[int]:
     return frozenset(r.level for r in SCALAR_REQUIREMENTS if r.metric == metric)
 
 
-def scalar_ladder(metric: str, category: str = "B",
-                  aircraft_class: str = "I") -> tuple[ScalarRequirement, ...]:
+def scalar_ladder(metric: str, category: str = "B", aircraft_class: str = "I",
+                  flight_phase: str | None = None) -> tuple[ScalarRequirement, ...]:
+    """Requirements for one metric, best Level first.
+
+    metric is one of metrics_available(), flight_phase something like "CO" or "GA". Without a
+    phase the stricter row is returned where the spec has two.
+    """
     hits = [r for r in SCALAR_REQUIREMENTS
-            if r.metric == metric and r.applies_to(category, aircraft_class)]
+            if r.metric == metric and r.applies_to(category, aircraft_class, flight_phase)]
     if not hits:
-        raise KeyError(f"no {metric!r} requirement for category {category} class {aircraft_class}")
+        raise KeyError(f"no {metric!r} requirement for category {category} class "
+                       f"{aircraft_class}"
+                       + (f" flight phase {flight_phase}" if flight_phase else ""))
     best: dict[int, ScalarRequirement] = {}
     for r in hits:
         cur = best.get(r.level)
@@ -512,15 +533,17 @@ def scalar_ladder(metric: str, category: str = "B",
 
     missing = levels_defined(metric) - set(best)
     if missing:
+        where = (f"category {category} class {aircraft_class}"
+                 + (f" flight phase {flight_phase}" if flight_phase else ""))
         children = _CLASS_CHILDREN.get(aircraft_class)
         hint = (f" Class {aircraft_class} is subdivided into {' and '.join(children)} for this "
                 f"requirement, so name the basing instead."
                 if children else
-                f" No row covers category {category} class {aircraft_class} at "
+                f" No row covers {where} at "
                 f"{'that Level' if len(missing) == 1 else 'those Levels'}.")
         raise SpecError(
-            f"{metric!r} is stated at Levels {sorted(levels_defined(metric))} but category "
-            f"{category} class {aircraft_class} only matches {sorted(best)}.{hint} "
+            f"{metric!r} is stated at Levels {sorted(levels_defined(metric))} but "
+            f"{where} only matches {sorted(best)}.{hint} "
             "Classifying against the partial ladder would make the missing Levels "
             "unreachable and report a better aircraft as a worse one."
         )
@@ -531,32 +554,45 @@ def metrics_available() -> tuple[str, ...]:
     return tuple(sorted({r.metric for r in SCALAR_REQUIREMENTS}))
 
 
+def phases_named() -> tuple[str, ...]:
+    return tuple(sorted({p for r in SCALAR_REQUIREMENTS if r.flight_phases
+                         for p in r.flight_phases}))
+
+
+# cruise, a real phase that no row is restricted to
+_UNRESTRICTED_PHASE_PROBE = "CR"
+
+
 def check_ladders(strict: bool = True) -> list[str]:
     problems: list[str] = []
+    phases: tuple[str | None, ...] = (None, *phases_named(), _UNRESTRICTED_PHASE_PROBE)
     for metric in metrics_available():
         for category in ("A", "B", "C"):
             for cls in ALL_CLASSES:
-                try:
-                    lad = scalar_ladder(metric, category, cls)
-                except KeyError:
-                    continue
-                except SpecError as exc:
-                    if cls in _CLASS_CHILDREN:
-                        continue        # bare II is ambiguous
-                    problems.append(f"{metric} cat {category} class {cls}: {exc}")
-                    continue
-                levels = [r.level for r in lad]
-                if levels != sorted(set(levels)):
-                    problems.append(f"{metric} cat {category} class {cls}: "
-                                    f"ladder is not a strictly increasing set of levels {levels}")
-                for a, b in zip(lad, lad[1:], strict=False):
-                    lo_ok = b.lo is None or (a.lo is not None and a.lo >= b.lo)
-                    hi_ok = b.hi is None or (a.hi is not None and a.hi <= b.hi)
-                    if not (lo_ok and hi_ok):
+                for phase in phases:
+                    where = (f"{metric} cat {category} class {cls}"
+                             + (f" phase {phase}" if phase else ""))
+                    try:
+                        lad = scalar_ladder(metric, category, cls, phase)
+                    except KeyError:
+                        continue
+                    except SpecError as exc:
+                        if cls in _CLASS_CHILDREN:
+                            continue    # bare II is ambiguous
+                        problems.append(f"{where}: {exc}")
+                        continue
+                    levels = [r.level for r in lad]
+                    if levels != sorted(set(levels)):
                         problems.append(
-                            f"{metric} cat {category} class {cls}: Level {a.level} "
-                            f"[{a.lo}, {a.hi}] is not contained in Level {b.level} "
-                            f"[{b.lo}, {b.hi}]; the Levels do not nest")
+                            f"{where}: ladder is not a strictly increasing set of "
+                            f"levels {levels}")
+                    for a, b in zip(lad, lad[1:], strict=False):
+                        lo_ok = b.lo is None or (a.lo is not None and a.lo >= b.lo)
+                        hi_ok = b.hi is None or (a.hi is not None and a.hi <= b.hi)
+                        if not (lo_ok and hi_ok):
+                            problems.append(
+                                f"{where}: Level {a.level} [{a.lo}, {a.hi}] is not contained "
+                                f"in Level {b.level} [{b.lo}, {b.hi}]; the Levels do not nest")
     if problems and strict:
         raise SpecConsistencyError(
             f"{len(problems)} ladder problem(s):\n  " + "\n  ".join(problems))
@@ -631,6 +667,6 @@ __all__ = [
     "ALL_CLASSES", "BOUNDARY_SETS", "BoundarySet", "CAP_ZETA_CAT_B", "EVERYSPEC_8785C",
     "Provenance", "SCALAR_REQUIREMENTS", "SOURCING_CAVEAT", "ScalarRequirement", "SpecError",
     "SpecConsistencyError", "TRACING_PROCEDURE", "TracedBoundary", "check_consistency",
-    "check_ladders", "levels_defined", "metrics_available", "points_in_polygon",
-    "polygon_is_simple", "scalar_ladder", "to_cap_plane",
+    "check_ladders", "levels_defined", "metrics_available", "phases_named",
+    "points_in_polygon", "polygon_is_simple", "scalar_ladder", "to_cap_plane",
 ]

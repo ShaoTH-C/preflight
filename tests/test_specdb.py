@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+
 import numpy as np
 import pytest
 
@@ -7,6 +9,26 @@ from flyingqual import specdb
 from flyingqual.classify import Verdict, classify_scalar
 
 CATEGORIES = ("A", "B", "C")
+
+# changes with every requirement row added
+LADDER_FINGERPRINT = "1cf43846284486d7ea1e16c29a06eadc811b7552a30ae7e37095bf5102bee886"
+LADDER_FINGERPRINT_ROWS = 395
+
+
+def _ladder_fingerprint(**kw) -> tuple[str, int]:
+    rows: list[str] = []
+    for metric in specdb.metrics_available():
+        for category in CATEGORIES:
+            for cls in specdb.ALL_CLASSES:
+                try:
+                    lad = specdb.scalar_ladder(metric, category, cls, **kw)
+                except (KeyError, specdb.SpecError) as exc:
+                    rows.append(f"{metric}|{category}|{cls}|refused:{type(exc).__name__}")
+                    continue
+                for r in lad:
+                    rows.append(f"{metric}|{category}|{cls}|{r.level}|{r.lo}|{r.hi}|"
+                                f"{r.units}|{r.note}|{r.provenance.cite()}")
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest(), len(rows)
 
 
 def test_the_shipped_database_is_internally_consistent():
@@ -48,6 +70,47 @@ def test_ties_are_broken_toward_the_stricter_row():
 def test_a_restricted_threshold_carries_its_restriction_into_the_verdict():
     r = classify_scalar(0.25, specdb.scalar_ladder("zeta_d", "A", "IV"))
     assert "CO and GA" in r.note
+
+
+def test_naming_no_flight_phase_reproduces_the_ladders_from_before_phases_existed():
+    assert _ladder_fingerprint() == (LADDER_FINGERPRINT, LADDER_FINGERPRINT_ROWS)
+    assert _ladder_fingerprint(flight_phase=None) == (LADDER_FINGERPRINT,
+                                                      LADDER_FINGERPRINT_ROWS)
+
+
+@pytest.mark.parametrize("phase", ["CO", "GA"])
+def test_naming_the_restricted_phase_keeps_the_stricter_row(phase):
+    lad = specdb.scalar_ladder("zeta_d", "A", "IV", phase)
+    assert lad[0].lo == pytest.approx(0.40)
+    assert lad[0].flight_phases == ("CO", "GA")
+
+
+@pytest.mark.parametrize("phase", ["CR", "TF", "RR"])
+def test_naming_another_phase_in_the_category_drops_the_restricted_row(phase):
+    lad = specdb.scalar_ladder("zeta_d", "A", "IV", phase)
+    assert lad[0].lo == pytest.approx(0.19)
+    assert lad[0].flight_phases is None
+    assert "CO and GA" not in lad[0].note
+
+
+def test_an_unrestricted_row_survives_every_phase():
+    unrestricted = specdb.scalar_ladder("zeta_sp", "B", "I")
+    for phase in (None, *specdb.phases_named(), "CR", "PA"):
+        assert [r.lo for r in specdb.scalar_ladder("zeta_sp", "B", "I", phase)] == \
+               [r.lo for r in unrestricted]
+
+
+def test_a_phase_lookup_still_reaches_every_level():
+    assert specdb.check_ladders(strict=False) == []
+    assert specdb.phases_named() == ("CO", "GA")
+
+
+def test_a_row_restricted_to_no_phase_at_all_is_refused():
+    with pytest.raises(specdb.SpecError, match="flight_phases"):
+        specdb.ScalarRequirement("m", 0.0, 1.0, "-", 1, "*", ("*",), _prov(), flight_phases=())
+    with pytest.raises(specdb.SpecError, match="blank flight phase"):
+        specdb.ScalarRequirement("m", 0.0, 1.0, "-", 1, "*", ("*",), _prov(),
+                                 flight_phases=("CO", " "))
 
 
 def test_levels_defined_is_the_reference_a_lookup_is_checked_against():
