@@ -123,6 +123,14 @@ function rawReport(summary: ReturnType<typeof stats>): string {
     ...bodies(s).map((body, k) => `${pad(k === 0 ? 'body' : `body ${k + 1}`)}`
       + `${body.kind}${body.naca ? ` ${body.naca}` : ''} chord ${body.d} d`
       + ` at x = ${body.x} d, y = ${body.y} d, angle_deg ${body.angle_deg}`),
+    ...(s.disks ?? []).flatMap((k, n) => [
+      `${pad(s.disks!.length > 1 ? `disc ${n + 1}` : 'disc')}`
+        + `x = ${k.x} d, y = ${k.y} d, span ${k.span} d, thickness ${k.thickness} d,`
+        + ` angle_deg ${k.angle_deg}`,
+      `${pad('')}ct ${k.ct.toFixed(6)} in the 2D convention,`
+        + ` thrust ${(0.5 * s.flow.u_inf ** 2 * k.ct * k.span).toFixed(6)},`
+        + ` ${(k.span / cellSize(s)).toFixed(1)} x ${(k.thickness / cellSize(s)).toFixed(1)} cells`,
+    ]),
     `${pad('angles')}positive is nose up`,
     `${pad('reference')}${refKind(b)} = ${solver.hRef.toFixed(6)} d`
       + `${s.extra?.length ? ', the primary body only' : ''}`,
@@ -309,6 +317,8 @@ async function rebuild() {
       `nu    ${next.solver.nu.toExponential(3)}`,
       `body  x = ${spec.body!.x} d, ${spec.domain.lx - spec.body!.x} d of wake`,
       `spec  angle_deg = ${spec.body!.angle_deg}`,
+      ...(spec.disks ?? []).map((k) => `disc  ct = ${k.ct.toFixed(3)} 2D,`
+        + ` span ${(k.span / cellSize(spec)).toFixed(1)} cells`),
     ]);
     paint();
     await collectStats();

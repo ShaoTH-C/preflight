@@ -4,6 +4,8 @@ import shader from './render.wgsl?raw';
 
 const WG = 64;
 const UNIFORM_BYTES = 48;
+// x, y, span, thickness, cos a, sin a, ct, pad
+const DISC_WORDS = 8;
 
 export interface SolverHandles {
   device: GPUDevice;
@@ -43,6 +45,8 @@ export class FieldRenderer {
   private ctx: GPUCanvasContext;
   private uniform: GPUBuffer;
   private chi: GPUBuffer;
+  private discs: GPUBuffer;
+  private nDisc: number;
   private acc: GPUBuffer;
   private settled: GPUBuffer;
   private staging: GPUBuffer;
@@ -88,6 +92,20 @@ export class FieldRenderer {
     device.queue.writeBuffer(this.chi, chi.centre.length * 4, chi.u);
     device.queue.writeBuffer(this.chi, (chi.centre.length + chi.u.length) * 4, chi.v);
 
+    // a storage buffer cannot have size zero
+    const disks = spec.disks ?? [];
+    this.nDisc = disks.length;
+    const record = new Float32Array(Math.max(1, disks.length) * DISC_WORDS);
+    disks.forEach((k, n) => {
+      const a = (k.angle_deg * Math.PI) / 180;
+      record.set([k.x, k.y, k.span, k.thickness, Math.cos(a), Math.sin(a), k.ct, 0],
+        n * DISC_WORDS);
+    });
+    this.discs = device.createBuffer({
+      size: record.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(this.discs, 0, record);
+
     this.acc = device.createBuffer({
       size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
@@ -125,6 +143,7 @@ export class FieldRenderer {
         { binding: 2, visibility: FRAGMENT, buffer: ro },
         { binding: 3, visibility: FRAGMENT, buffer: ro },
         { binding: 6, visibility: FRAGMENT, buffer: ro },
+        { binding: 8, visibility: FRAGMENT, buffer: ro },
       ],
     });
 
@@ -143,7 +162,9 @@ export class FieldRenderer {
     });
     this.renderBind = device.createBindGroup({
       layout: renderLayout,
-      entries: [...shared, { binding: 6, resource: { buffer: this.settled } }],
+      entries: [...shared,
+        { binding: 6, resource: { buffer: this.settled } },
+        { binding: 8, resource: { buffer: this.discs } }],
     });
 
     const module = device.createShaderModule({ code: shader });
@@ -166,11 +187,13 @@ export class FieldRenderer {
   private writeUniform(field: FieldName, cam: Camera, barPx: number) {
     const u32 = new Uint32Array(this.words, 0, 3);
     const f32 = new Float32Array(this.words, 12, 8);
+    const tail = new Uint32Array(this.words, 44, 1);
     const height = this.canvas.height;
     const floor = height + cam.y * cam.scale;
     const barY = Math.min(height - 18, Math.max(4, floor - 12));
     u32.set([this.nx, this.ny, FIELD_CODE[field]]);
     f32.set([this.h, 1, cam.x, cam.y, cam.scale, barPx, barY, height]);
+    tail.set([this.nDisc]);
     this.device.queue.writeBuffer(this.uniform, 0, this.words);
   }
 
@@ -220,7 +243,8 @@ export class FieldRenderer {
   }
 
   destroy() {
-    for (const b of [this.uniform, this.chi, this.acc, this.settled, this.staging, this.partial]) {
+    for (const b of [this.uniform, this.chi, this.discs, this.acc, this.settled,
+      this.staging, this.partial]) {
       b.destroy();
     }
     this.ctx.unconfigure();

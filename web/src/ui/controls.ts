@@ -1,5 +1,5 @@
-import type { Body, BodyKind, CaseSpec } from '@contract';
-import { DEFAULT_NUMERICS, SCHEMA_VERSION } from '@contract';
+import type { Body, BodyKind, CaseSpec, Disk } from '@contract';
+import { DEFAULT_NUMERICS, SCHEMA_VERSION, momentumToTwoD } from '@contract';
 import { parseDesignation } from '../geometry/shapes';
 import type { AirfoilInput } from './airfoil-input';
 import { createAirfoilInput } from './airfoil-input';
@@ -30,6 +30,13 @@ export interface Settings {
   tailRise: number;
   tailChord: number;
   tailAngleDeg: number;
+  disc: boolean;
+  // momentum theory, the spec gets the 2D value
+  discCtM: number;
+  discSpan: number;
+  discGap: number;
+  discRise: number;
+  discAngleDeg: number;
 }
 
 const DEFAULTS: Settings = {
@@ -50,7 +57,18 @@ const DEFAULTS: Settings = {
   tailRise: 0,
   tailChord: 0.4,
   tailAngleDeg: -2,
+  disc: false,
+  discCtM: 0.6,
+  discSpan: 1,
+  discGap: 3,
+  discRise: 0,
+  discAngleDeg: 0,
 };
+
+const DISC_THICKNESS = 0.1;
+
+// momentum theory takes the root of 1 - ct
+const CT_M_MAX = 0.95;
 
 export const SOR_DIVERGES_BELOW = 8;
 
@@ -71,14 +89,23 @@ export function buildSpec(s: Settings): CaseSpec {
     points: null,
     ref: null,
   }] : null;
+  const disks: Disk[] | null = s.disc ? [{
+    x: x + s.discGap,
+    y: y + s.discRise,
+    span: s.discSpan,
+    angle_deg: s.discAngleDeg,
+    ct: momentumToTwoD(s.discCtM),
+    thickness: DISC_THICKNESS,
+  }] : null;
   return {
     name: `${s.shape === 'polygon' ? s.sectionName || 'section' : s.shape}`
-      + `${s.tail ? '-tail' : ''}-re${s.re}`,
+      + `${s.tail ? '-tail' : ''}${s.disc ? '-disc' : ''}-re${s.re}`,
     kind: 'external',
     domain: { lx: s.lx, ly: s.ly, nx, ny },
     flow: { re: s.re, u_inf: 1, inlet: 'uniform', walls: 'slip' },
     time: { t_end: 1e6, t_stats_start: s.tStats, dt: null, cfl_target: 0.5 },
     extra,
+    disks,
     body: {
       kind: s.shape,
       x,
@@ -138,6 +165,12 @@ function fromQuery(): Settings {
     tailRise: num('trise', DEFAULTS.tailRise, -4, 4),
     tailChord: num('tchord', DEFAULTS.tailChord, 0.1, 1),
     tailAngleDeg: num('tangle', DEFAULTS.tailAngleDeg, -20, 20),
+    disc: q.get('disc') === '1',
+    discCtM: num('dct', DEFAULTS.discCtM, 0, CT_M_MAX),
+    discSpan: num('dspan', DEFAULTS.discSpan, 0.2, 3),
+    discGap: num('dgap', DEFAULTS.discGap, -6, 12),
+    discRise: num('drise', DEFAULTS.discRise, -4, 4),
+    discAngleDeg: num('dangle', DEFAULTS.discAngleDeg, -90, 90),
   };
 }
 
@@ -196,6 +229,9 @@ export class Controls {
   private shapeSelect!: HTMLSelectElement;
   private section!: AirfoilInput;
   private tailRows: Row[] = [];
+  private discRows: Row[] = [];
+  private ctRow: Row;
+  private spanRow: Row;
   private sweepRow: Row;
   private derived: HTMLDivElement;
   private readouts = new Map<keyof Settings, HTMLSpanElement>();
@@ -304,6 +340,50 @@ export class Controls {
       return r;
     });
 
+    const disc = group(host, 'Propeller');
+    const discOn = el('input');
+    discOn.type = 'checkbox';
+    discOn.id = 'disc-on';
+    discOn.checked = s.disc;
+    const discLabel = el('label', undefined, ' an actuator disc in the flow');
+    discLabel.htmlFor = discOn.id;
+    const discOnRow = el('div', 'ctl');
+    discOnRow.append(discOn, discLabel);
+    disc.append(discOnRow);
+    discOn.onchange = () => {
+      s.disc = discOn.checked;
+      this.commit('rebuild');
+    };
+
+    const ct = slider(0, CT_M_MAX, 0.05, s.discCtM);
+    this.ctRow = row(disc, 'thrust, as a momentum-theory ct', ct);
+    this.readouts.set('discCtM', this.ctRow.readout);
+    ct.oninput = () => {
+      s.discCtM = Number(ct.value);
+      this.paint();
+    };
+    ct.onchange = () => this.commit('rebuild');
+
+    const discKnobs: [keyof Settings, string, HTMLInputElement, (v: number) => void][] = [
+      ['discSpan', 'span', slider(0.2, 3, 0.1, s.discSpan), (v) => { s.discSpan = v; }],
+      ['discGap', 'behind the body', slider(-6, 12, 0.5, s.discGap), (v) => { s.discGap = v; }],
+      ['discRise', 'rise above', slider(-4, 4, 0.25, s.discRise), (v) => { s.discRise = v; }],
+      ['discAngleDeg', 'thrust direction', slider(-90, 90, 5, s.discAngleDeg), (v) => {
+        s.discAngleDeg = v;
+      }],
+    ];
+    this.discRows = discKnobs.map(([key, label, input, set]) => {
+      const r = row(disc, label, input);
+      this.readouts.set(key, r.readout);
+      input.oninput = () => {
+        set(Number(input.value));
+        this.paint();
+      };
+      input.onchange = () => this.commit('rebuild');
+      return r;
+    });
+    this.spanRow = this.discRows[0];
+
     const grid = group(host, 'Grid');
     const cells = slider(4, 32, 2, s.cellsPerD);
     const cellsRow = row(grid, 'cells per diameter', cells);
@@ -403,7 +483,24 @@ export class Controls {
     set('tailRise', `${s.tailRise} c`);
     set('tailChord', `${s.tailChord} c`);
     set('tailAngleDeg', `${s.tailAngleDeg}°`);
+    const ct2d = momentumToTwoD(s.discCtM);
+    set('discCtM', `ct_m ${s.discCtM.toFixed(2)} → 2D ct ${ct2d.toFixed(3)}`);
+    this.ctRow.note.hidden = false;
+    this.ctRow.note.textContent = 'a plane disc induces less than momentum theory does at'
+      + ' the same ct, so what is asked for here is converted rather than run as it stands.'
+      + ` Thrust ${(0.5 * ct2d * s.discSpan).toFixed(4)} per unit density at u∞ = 1, exact`
+      + ' through the step; the wake it makes is compared against nothing';
+    const spanCells = s.discSpan * s.cellsPerD;
+    set('discSpan', `${s.discSpan} d = ${spanCells.toFixed(0)} cells`);
+    set('discGap', `${s.discGap} d`);
+    set('discRise', `${s.discRise} d`);
+    set('discAngleDeg', `${s.discAngleDeg}°`);
+    this.spanRow.note.hidden = false;
+    this.spanRow.note.textContent = 'the span in cells is what disc_resolution reads; it and'
+      + ' cells per diameter move it together';
     for (const r of this.tailRows) r.root.hidden = !s.tail;
+    this.ctRow.root.hidden = !s.disc;
+    for (const r of this.discRows) r.root.hidden = !s.disc;
     const starved = s.sorSweeps < SOR_DIVERGES_BELOW;
     this.sweepRow.note.hidden = false;
     this.sweepRow.note.classList.toggle('bad', starved);
@@ -436,6 +533,14 @@ export class Controls {
       q.set('trise', String(s.tailRise));
       q.set('tchord', String(s.tailChord));
       q.set('tangle', String(s.tailAngleDeg));
+    }
+    if (s.disc) {
+      q.set('disc', '1');
+      q.set('dct', String(s.discCtM));
+      q.set('dspan', String(s.discSpan));
+      q.set('dgap', String(s.discGap));
+      q.set('drise', String(s.discRise));
+      q.set('dangle', String(s.discAngleDeg));
     }
     history.replaceState(null, '', `${location.pathname}?${q}`);
   }

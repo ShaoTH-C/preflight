@@ -10,6 +10,18 @@ struct View {
   barPx: f32,
   barY: f32,
   canvasH: f32,
+  nDisc: u32,
+};
+
+struct Disc {
+  x: f32,
+  y: f32,
+  span: f32,
+  thickness: f32,
+  ca: f32,
+  sa: f32,
+  ct: f32,
+  pad: f32,
 };
 
 @group(0) @binding(0) var<uniform> V: View;
@@ -22,6 +34,7 @@ struct View {
 @group(0) @binding(6) var<storage, read> range: array<f32, 4>;
 // (sum, count) per workgroup
 @group(0) @binding(7) var<storage, read_write> partial: array<vec2f>;
+@group(0) @binding(8) var<storage, read> discs: array<Disc>;
 
 fn nU() -> u32 { return (V.nx + 1u) * V.ny; }
 
@@ -104,6 +117,45 @@ fn sequential(t: f32) -> vec3f {
 
 const BODY = vec3f(51.0, 51.0, 51.0) / 255.0;
 const RULE = vec3f(51.0, 51.0, 51.0) / 255.0;
+const PAPER = vec3f(247.0, 247.0, 249.0) / 255.0;
+
+const DASH_PX = 7.0;
+const DASH_ON = 0.55;
+const ARROW_SPAN = 0.5;
+const HEAD_SPAN = 0.18;
+const OUTLINE_INK = 0.45;
+
+fn discInk(k: Disc, wx: f32, wy: f32, px: f32, grow: f32) -> f32 {
+  let dx = wx - k.x;
+  let dy = wy - k.y;
+  let axial = k.ca * dx + k.sa * dy;
+  let lateral = k.ca * dy - k.sa * dx;
+  let half = 0.5 * k.span;
+  let w = px + grow;
+
+  let onSpan = 1.0 - smoothstep(half - px, half + px, abs(lateral));
+  let dash = select(0.0, 1.0, fract(lateral / (DASH_PX * px)) < DASH_ON);
+  var ink = dash * onSpan * (1.0 - smoothstep(w, w + px, abs(axial)));
+
+  // same box distance as disc.ts
+  let qx = abs(axial) - 0.5 * k.thickness;
+  let qy = abs(lateral) - half;
+  let phi = length(max(vec2f(qx, qy), vec2f(0.0))) + min(max(qx, qy), 0.0);
+  ink = max(ink, OUTLINE_INK * (1.0 - smoothstep(w, w + px, abs(phi))));
+
+  if (k.ct > 0.0) {
+    let a0 = 0.5 * k.thickness;
+    let head = HEAD_SPAN * k.span;
+    let tip = a0 + ARROW_SPAN * k.span;
+    let shaft = (1.0 - smoothstep(w, w + px, abs(lateral)))
+      * step(a0, axial) * step(axial, tip - head);
+    let taper = 0.5 * head * clamp((tip - axial) / head, 0.0, 1.0);
+    let point = (1.0 - smoothstep(taper - px, taper + px, abs(lateral)))
+      * step(tip - head, axial) * step(axial, tip);
+    ink = max(ink, max(shaft, point));
+  }
+  return clamp(ink, 0.0, 1.0);
+}
 
 const GRID_MIN_PX = 16.0;
 const GRID_INK = 0.12;
@@ -153,6 +205,18 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 
   rgb = mix(rgb, BODY, c);
   rgb = mix(rgb, RULE, 1.0 - smoothstep(0.0, 1.5 * w, abs(c - 0.5)));
+
+  if (V.nDisc > 0u) {
+    let px = 1.0 / V.scale;
+    var ink = 0.0;
+    var halo = 0.0;
+    for (var k = 0u; k < V.nDisc; k++) {
+      ink = max(ink, discInk(discs[k], wx, wy, px, 0.0));
+      halo = max(halo, discInk(discs[k], wx, wy, px, 1.5 * px));
+    }
+    rgb = mix(rgb, PAPER, 0.8 * halo);
+    rgb = mix(rgb, RULE, ink);
+  }
   return vec4f(rgb, 1.0);
 }
 

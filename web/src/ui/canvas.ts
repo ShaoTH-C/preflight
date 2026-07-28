@@ -16,6 +16,7 @@ const UNIT: Record<FieldName, string> = {
 const VIEW_CHORDS = 8;
 const MIN_THIN_PX = 20;
 const BODY_FROM_LEFT = 0.22;
+const MARGIN = 0.5;
 const UNREADABLE_PX = 3;
 
 export class FieldView {
@@ -71,6 +72,19 @@ export class FieldView {
     return { thin: Math.min(a, c), long: Math.max(a, c) };
   }
 
+  private frame() {
+    const b = this.spec!.body!;
+    const box = { x0: b.x - b.d, x1: b.x + b.d, y0: b.y - b.d, y1: b.y + b.d };
+    for (const k of this.spec!.disks ?? []) {
+      const r = 0.5 * (k.span + k.thickness);
+      box.x0 = Math.min(box.x0, k.x - r);
+      box.x1 = Math.max(box.x1, k.x + r);
+      box.y0 = Math.min(box.y0, k.y - r);
+      box.y1 = Math.max(box.y1, k.y + r);
+    }
+    return box;
+  }
+
   private wholeScale() {
     const dom = this.spec!.domain;
     return Math.min(this.canvas.width / dom.lx, this.canvas.height / dom.ly);
@@ -81,8 +95,12 @@ export class FieldView {
     const { thin } = this.bodySpan();
     const d = this.spec!.body!.d;
     const floor = MIN_THIN_PX * this.dpr();
-    const width = Math.min(dom.lx, VIEW_CHORDS * d);
+    const box = this.frame();
+    const width = Math.min(dom.lx, Math.max(VIEW_CHORDS * d, box.x1 - box.x0 + 2 * MARGIN));
     let scale = this.canvas.width / width;
+    if (this.spec!.disks?.length) {
+      scale = Math.min(scale, this.canvas.height / (box.y1 - box.y0 + 2 * MARGIN));
+    }
     if (thin * scale < floor) scale = floor / thin;
     this.fitScale = scale;
   }
@@ -92,11 +110,15 @@ export class FieldView {
     const body = this.spec.body!;
     this.computeFit();
     const s = this.fitScale;
-    this.cam = {
-      scale: s,
-      x: body.x - (this.canvas.width / s) * BODY_FROM_LEFT,
-      y: body.y - this.canvas.height / s / 2,
-    };
+    const visible = this.canvas.width / s;
+    let x = body.x - visible * BODY_FROM_LEFT;
+    let y = body.y - this.canvas.height / s / 2;
+    if (this.spec.disks?.length) {
+      const box = this.frame();
+      x = Math.min(x, box.x0 - MARGIN);
+      y = 0.5 * (box.y0 + box.y1) - this.canvas.height / s / 2;
+    }
+    this.cam = { scale: s, x, y };
   }
 
   private at(clientX: number, clientY: number) {
