@@ -24,7 +24,14 @@ TRIM_BLOCK_S = 2.0
 
 TURN_STEP_FRACTION = 0.35
 
-ROLL_MODEL_ERROR = 0.02
+# a first-order fit reads 9.5-28% low, more with a lightly damped Dutch roll
+ROLL_MODEL_ERROR = 0.15
+
+GRAVITY_MS2 = 9.80665
+
+# |AccZ| in level flight, about 1 for a log in g and 9.8 in m/s2
+ACCEL_G_BAND = (0.4, 2.5)
+ACCEL_MS2_BAND = (4.0, 3.0 * GRAVITY_MS2)
 
 
 @dataclass
@@ -129,6 +136,21 @@ def _detect_units(values: np.ndarray) -> tuple[str, tuple[float, float]] | None:
         return "pwm_us", PWM_RANGE
     if max(abs(lo), abs(hi)) <= 1.5:
         return "normalised", (-NORMALISED_LIMIT, NORMALISED_LIMIT)
+    return None
+
+
+def _accel_scale(log: FlightLog) -> tuple[float, str] | None:
+    ch = _channel(log, "IMU", "AccZ")
+    if ch is None:
+        return None
+    z = ch[1][np.isfinite(ch[1])]
+    if len(z) < 10:
+        return None
+    mag = float(np.median(np.abs(z)))
+    if ACCEL_MS2_BAND[0] <= mag <= ACCEL_MS2_BAND[1]:
+        return GRAVITY_MS2, "m/s2"
+    if ACCEL_G_BAND[0] <= mag <= ACCEL_G_BAND[1]:
+        return 1.0, "g"
     return None
 
 
@@ -418,13 +440,20 @@ def turn_coordination(log: FlightLog, min_bank_deg: float = 12.0,
                            f"only {int(turning.sum())} samples above {min_bank_deg:.0f} deg "
                            "of bank, which is not enough banked flight to judge coordination",
                            fix, Tier.PASSIVE)
-    a = ay[turning]
-    scale = 9.80665 if float(np.nanpercentile(np.abs(ay[np.isfinite(ay)]), 95)) > 3.0 else 1.0
-    a = a / scale
+    scale = _accel_scale(log)
+    if scale is None:
+        return Unavailable(
+            metric,
+            "IMU.AccY is present but nothing in the log establishes its units: a lateral "
+            "reading of 1.2 is a mild 0.12 g slip in m/s^2 and a violent 1.2 g one if the "
+            "log is g-scaled, and AccY cannot tell you which it is",
+            "enable IMU.AccZ (ArduPilot writes it by default) - gravity on the vertical axis "
+            "is what fixes the scale", Tier.PASSIVE)
+    a = ay[turning] / scale[0]
     n = int(turning.sum())
     rms = float(np.sqrt(np.mean(a ** 2)))
     return Estimate(rms, float(np.std(np.abs(a), ddof=1) / np.sqrt(n)), "g lateral", n,
-                    f"RMS |AccY| over {n} banked samples")
+                    f"RMS |AccY| over {n} banked samples, scale from AccZ ({scale[1]})")
 
 
 def detect_turn_entries(log: FlightLog, rate_hz: float = 25.0,
@@ -480,6 +509,7 @@ class RollMode:
     gain: Estimate
     n_segments: int
     per_segment_tau: list[float] = field(default_factory=list)
+    coverage_verified: bool = False
     notes: list[str] = field(default_factory=list)
 
     def __bool__(self) -> bool:
@@ -549,7 +579,11 @@ def fit_roll_mode(log: FlightLog,
     g_m = float(np.mean(gains)) if gains else float("nan")
     g_s = float(np.std(gains, ddof=1) / np.sqrt(len(gains))) if len(gains) > 1 else 0.0
 
-    notes = []
+    notes = [
+        "a first-order fit to a coupled lateral response returns tau LOW by a measured "
+        "13.7-26.5%, worst when the Dutch roll is lightly damped, so treat this as a lower "
+        "bound on the roll time constant rather than as a measurement with an error bar"
+    ]
     if float(np.std(taus, ddof=1)) > 0.5 * tau_m:
         notes.append("across-entry spread exceeds half the mean; entries were not consistent")
     return RollMode(
@@ -557,5 +591,6 @@ def fit_roll_mode(log: FlightLog,
         gain=Estimate(g_m, g_s, "deg/s per unit aileron", len(gains), "across-entry mean"),
         n_segments=n,
         per_segment_tau=taus,
+        coverage_verified=False,
         notes=notes,
     )

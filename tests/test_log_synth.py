@@ -187,6 +187,73 @@ def test_the_turn_log_produces_the_aileron_steps_the_roll_mode_needs(turn):
         assert e.peak_rate_deg_s > 2.0
 
 
+def test_the_roll_mode_fit_is_biased_by_its_own_first_order_model():
+    for tau_true, expect in ((0.35, -0.265), (0.5, -0.169), (0.8, -0.137)):
+        sys = planted_lateral(tau_roll_s=tau_true)
+        log = synth_log_lateral(sys, duration_s=180.0, input_kind="turn", seed=1)
+        got = fit_roll_mode(log)
+        assert not isinstance(got, Unavailable), got
+        assert got.n_segments >= 10
+        rel = (got.tau.value - tau_true) / tau_true
+        assert rel == pytest.approx(expect, abs=0.04), f"tau {tau_true}"
+        assert got.coverage_verified is False, (
+            "a one-sided bias this size must be flagged, whatever the interval says")
+        assert any("lower bound" in n for n in got.notes)
+        assert got.tau.sigma >= 0.15 * got.tau.value * 0.999, "the model-error floor binds"
+        assert _first_order_bias(sys) == pytest.approx(rel, abs=0.03), (
+            "the log-path answer must keep tracking the exact-step-response answer, which is "
+            "what attributes the bias to the model rather than to the estimator")
+
+
+def _first_order_bias(sys) -> float:
+    dt, span = 0.002, 4.0
+    n, m = 4, 2
+    M = np.zeros((n + m, n + m))
+    M[:n, :n], M[:n, n:] = sys.A, sys.B
+    Md = expm(M * dt)
+    Ad, Bd = Md[:n, :n], Md[:n, n:]
+    N = int(span / dt)
+    x = np.zeros((N, n))
+    u = np.array([0.0157, 0.0157 * 0.5 * (-sys.B[2, 0] / sys.B[2, 1])])
+    for k in range(1, N):
+        x[k] = Ad @ x[k - 1] + Bd @ u
+    t = np.arange(N) * dt
+    p = np.degrees(x[:, 1])
+
+    def resid(par):
+        pss, tau, p0, ts = par
+        te = np.maximum(t - ts, 0.0)
+        return p - (p0 + (pss - p0) * (1.0 - np.exp(-te / max(tau, 1e-3))))
+
+    out = least_squares(resid, [p[-1], 0.3, p[0], 0.15],
+                        bounds=([-500, 0.02, -500, 0.0], [500, 5.0, 500, 2.0]),
+                        max_nfev=4000)
+    tau_true = -1.0 / sorted(w.real for w in sys.eig() if abs(w.imag) < 1e-9)[0]
+    return float((out.x[1] - tau_true) / tau_true)
+
+
+def test_turn_coordination_reports_g_that_really_is_g():
+    log = synth_log_lateral(planted_lateral(), duration_s=180.0, input_kind="turn", seed=1)
+    ay = log.channels["IMU"].data["AccY"]
+    assert np.percentile(np.abs(ay), 95) < 3.0, "the old guess would have called this g"
+    assert np.max(np.abs(ay)) < 2.5, "and no |AccY| threshold could have told it otherwise"
+
+    got = turn_coordination(log)
+    assert not isinstance(got, Unavailable), got
+    assert got.n > 200
+    assert got.unit == "g lateral"
+    assert 0.01 < got.value < 0.05, "a mild slip, in g, not m/s^2 wearing a g label"
+    assert "AccZ" in got.method
+
+    grid = _common_grid(log, 10.0)
+    roll = _on_grid(log, grid, "ATT", "Roll")
+    a = _on_grid(log, grid, "IMU", "AccY")
+    banked = np.isfinite(a) & np.isfinite(roll) & (np.abs(roll) >= 12.0)
+    raw = float(np.sqrt(np.mean(a[banked] ** 2)))
+    assert got.value == pytest.approx(raw / 9.80665, rel=1e-6), (
+        "the RMS arithmetic was never wrong; the divisor was")
+
+
 def test_tracking_error_runs_against_the_autopilot_roll_demand(turn):
     got = tracking_error(turn, axis="roll")
     assert not isinstance(got, Unavailable), got

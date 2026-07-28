@@ -5,6 +5,7 @@ import pytest
 
 from flyingqual.log.contract import Unavailable
 from flyingqual.log.passive import (
+    _accel_scale,
     _block_average,
     _detect_units,
     _wilson,
@@ -107,6 +108,58 @@ def test_turn_coordination_refuses_without_lateral_acceleration(flown):
     out = turn_coordination(flown)
     assert isinstance(out, Unavailable)
     assert "AccY" in out.reason or "lateral" in out.reason
+
+
+@pytest.mark.parametrize("accz,expect", [
+    (np.full(500, -9.80665), (9.80665, "m/s2")),
+    (np.full(500, -10.8), (9.80665, "m/s2")),         # 25 deg bank
+    (np.full(500, -19.6), (9.80665, "m/s2")),         # 2 g pull
+    (np.full(500, -1.0), (1.0, "g")),
+    (np.full(500, -2.0), (1.0, "g")),
+])
+def test_the_accelerometer_scale_is_read_off_gravity(accz, expect):
+    log = _log_with_accel(accz)
+    assert _accel_scale(log) == expect
+
+
+@pytest.mark.parametrize("accz", [
+    np.full(500, 3.0),          # between the two bands
+    np.full(500, 0.05),
+    np.full(500, 400.0),
+])
+def test_an_accelerometer_scale_that_cannot_be_established_is_refused(accz):
+    assert _accel_scale(_log_with_accel(accz)) is None
+
+
+def test_the_scale_is_refused_when_there_is_no_vertical_axis():
+    log = _log_with_accel(np.full(500, -9.80665))
+    del log.channels["IMU"].data["AccZ"]
+    assert _accel_scale(log) is None
+    out = turn_coordination(log)
+    assert isinstance(out, Unavailable)
+    assert "units" in out.reason and "AccZ" in out.what_would_fix_it
+
+
+def test_a_missing_vertical_axis_never_falls_back_to_guessing_from_accy():
+    log = _log_with_accel(np.full(500, -9.80665))
+    del log.channels["IMU"].data["AccZ"]
+    imu = log.channels["IMU"]
+    imu.data["AccY"] = imu.data["AccY"] * 20.0
+    assert np.percentile(np.abs(imu.data["AccY"]), 95) > 3.0, (
+        "this is the input the old heuristic would have called m/s^2")
+
+    out = turn_coordination(log)
+    assert isinstance(out, Unavailable)
+    assert "AccZ" in out.what_would_fix_it
+
+
+def _log_with_accel(accz: np.ndarray):
+    from flyingqual.log.synth import planted_lateral, synth_log_lateral
+
+    log = synth_log_lateral(planted_lateral(), duration_s=60.0, input_kind="turn", seed=1)
+    imu = log.channels["IMU"]
+    imu.data["AccZ"] = np.resize(accz, len(imu.t))
+    return log
 
 
 def test_roll_mode_refuses_without_aileron_steps(flown):
