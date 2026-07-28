@@ -70,6 +70,7 @@ export class GpuSolver {
   private readBody?: GPUBuffer;
   private readDiv!: GPUBuffer;
   private reads: Partial<Record<'u' | 'v' | 'p', GPUBuffer>> = {};
+  private dead = false;
 
   private constructor(device: GPUDevice, spec: CaseSpec, maxSteps: number) {
     this.device = device;
@@ -267,6 +268,7 @@ export class GpuSolver {
   }
 
   async run(count: number): Promise<StepSample[]> {
+    this.alive();
     if (count > this.maxSteps) throw new Error(`batch ${count} exceeds maxSteps ${this.maxSteps}`);
     const { device, nx, ny } = this;
     const n = this.spec.numerics;
@@ -350,7 +352,25 @@ export class GpuSolver {
     return out;
   }
 
+  // await a pending run() first
+  destroy() {
+    if (this.dead) return;
+    this.dead = true;
+    for (const b of Object.values(this.buf)) b.destroy();
+    for (const b of [this.readForce, this.readBody, this.readDiv]) b?.destroy();
+    for (const b of Object.values(this.reads)) b?.destroy();
+    this.buf = {};
+    this.reads = {};
+    this.device.destroy();
+  }
+
+  private alive() {
+    // A destroyed device reads back zeros instead of failing
+    if (this.dead) throw new Error('this solver has been destroyed');
+  }
+
   async maxDivergence(): Promise<number> {
+    this.alive();
     await this.readDiv.mapAsync(GPUMapMode.READ);
     const d = new Float32Array(this.readDiv.getMappedRange());
     let m = 0;
@@ -370,6 +390,7 @@ export class GpuSolver {
   }
 
   handles() {
+    this.alive();
     return {
       device: this.device,
       vel: this.buf.vel,
@@ -381,6 +402,7 @@ export class GpuSolver {
   }
 
   async field(name: 'u' | 'v' | 'p'): Promise<Float32Array> {
+    this.alive();
     const plan = {
       u: [this.buf.vel, 0, this.nU],
       v: [this.buf.vel, this.nU * 4, this.nV],
