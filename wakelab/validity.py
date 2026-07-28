@@ -420,7 +420,8 @@ def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
     checks += list(_section_regime(spec))
     checks += list(_resolution(spec, spec.domain.h))
     checks += list(_domain(spec))
-    if area_nominal is not None:
+    # 0.0 is a degenerate outline and still needs the check
+    if area_nominal is not None and spec.body is not None:
         checks += list(_geometry(area_raster, area_nominal, spec.domain.h))
     checks += list(_leakage(spec, leak_max, leak_mean, spec.flow.u_inf))
     checks += list(_statistics(cycles, peak_fraction, steady))

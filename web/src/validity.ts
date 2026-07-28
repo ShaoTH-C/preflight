@@ -485,7 +485,8 @@ export function assess(a: AssessArgs): Validity {
   checks.push(...sectionRegime(spec));
   checks.push(...resolution(spec, cellSize(spec)));
   checks.push(...domain(spec));
-  if (a.areaNominal != null) {
+  // 0 is a degenerate outline and still needs the check
+  if (a.areaNominal != null && spec.body != null) {
     checks.push(...geometry(a.areaRaster ?? NaN, a.areaNominal, cellSize(spec)));
   }
   checks.push(...leakage(spec, a.leakMax ?? null, a.leakMean ?? null, spec.flow.u_inf));

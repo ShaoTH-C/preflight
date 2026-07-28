@@ -253,8 +253,11 @@ def test_a_bare_disc_reports_a_sane_check_table():
     from wakelab import validity
 
     v = validity.assess(disc_only(), max_cfl=0.4, max_div=1e-12,
-                        diffusion_number=0.08, leak_max=0.0, leak_mean=0.0)
-    assert "body_leakage" not in {c.id for c in v.checks}
+                        diffusion_number=0.08, leak_max=0.0, leak_mean=0.0,
+                        area_raster=0.0, area_nominal=0.0)
+    ids = {c.id for c in v.checks}
+    assert "body_leakage" not in ids
+    assert "geometry" not in ids
 
 
 def test_a_bare_disc_run_produces_a_result():
