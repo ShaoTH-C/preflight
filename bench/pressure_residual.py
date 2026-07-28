@@ -131,6 +131,7 @@ if __name__ == "__main__":
 
     OUT.mkdir(exist_ok=True)
     with open(OUT / "pressure_residual.json", "w", encoding="utf-8") as f:
-        json.dump({"reference": ref,
+        json.dump({"spec": sp.to_dict(),
+                   "reference": ref,
                    "rows": [{"sweeps": n, "residual": d, **g} for n, d, g in rows]},
                   f, indent=1)

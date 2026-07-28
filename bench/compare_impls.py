@@ -31,12 +31,22 @@ def small_case(cells_per_d=6, lx=12.0, ly=8.0):
     )
 
 
-def run_web(spec: CaseSpec, steps: int, sweeps: int = SWEEPS):
-    expr = (
-        "(async()=>{return await window.wakelab.run("
-        f"{json.dumps(spec.to_dict())},{steps},{sweeps}"
-        ");})()"
+def two_body_case(cells_per_d=6, lx=12.0, ly=8.0):
+    h = 1.0 / cells_per_d
+    nx, ny = round(lx / h), round(ly / h)
+    return CaseSpec(
+        name="xcheck2",
+        kind="external",
+        domain=Domain(lx=nx * h, ly=ny * h, nx=nx, ny=ny),
+        body=Body(kind="circle", x=3.0, y=ny * h / 2, d=1.0),
+        extra=[Body(kind="circle", x=6.5, y=ny * h / 2, d=0.5)],
+        flow=Flow(re=40.0, u_inf=1.0, walls="slip"),
+        time=Time(t_end=10.0, t_stats_start=0.0),
+        numerics=Numerics(),
     )
+
+
+def evaluate(expr: str):
     out = subprocess.run(
         ["node", "tools/headless.mjs", URL, expr],
         cwd=ROOT / "web", capture_output=True, text=True,
@@ -46,6 +56,76 @@ def run_web(spec: CaseSpec, steps: int, sweeps: int = SWEEPS):
         print(out.stderr, file=sys.stderr)
         raise SystemExit("headless run failed")
     return json.loads(out.stdout)
+
+
+def run_web(spec: CaseSpec, steps: int, sweeps: int = SWEEPS):
+    return evaluate(
+        "(async()=>{return await window.wakelab.run("
+        f"{json.dumps(spec.to_dict())},{steps},{sweeps}"
+        ");})()"
+    )
+
+
+def run_web_bodies(spec: CaseSpec, steps: int, sweeps: int = SWEEPS):
+    return evaluate(
+        "(async()=>{"
+        "const m = await import('/src/solver/gpu.ts');"
+        f"const s = await m.GpuSolver.create({json.dumps(spec.to_dict())},{steps});"
+        f"s.sorSweeps={sweeps};"
+        f"const h = await s.run({steps});"
+        "return {errors: s.errors, hRefBody: s.hRefBody,"
+        " fx: h.map(x=>x.fx), fxBody: h.map(x=>x.fxBody),"
+        " fyBody: h.map(x=>x.fyBody)};"
+        "})()"
+    )
+
+
+# About 3x what two_body_case measures at 400 sweeps
+TOL_LAST = 2e-5
+TOL_SETTLED = 2e-4
+SETTLED_FROM = 5  # steps, leaves the impulsive start out
+
+
+def bodies_report(steps: int) -> bool:
+    spec = two_body_case()
+    nb = len(spec.bodies)
+    print(f"\nthe force split over {nb} bodies, {spec.domain.nx}x{spec.domain.ny}, "
+          f"{steps} steps, {SWEEPS} sweeps")
+
+    s = Solver(spec)
+    py, py_total = [], []
+    for _ in range(steps):
+        py_total.append(s.step()[0])
+        py.append(list(s.fx_body))
+    py = np.asarray(py)
+
+    web = run_web_bodies(spec, steps)
+    for e in web.get("errors", []):
+        print(f"  gpu error: {e}")
+    got = np.asarray(web["fxBody"], dtype=np.float64)
+
+    print(f"  h_ref  py {s.h_ref_body}   web {web['hRefBody']}")
+    print(f"\n  {'body':>4} {'py fx':>13} {'web fx':>13} {'rel last':>10} "
+          f"{'rel settled':>12}")
+    worst_last = worst_settled = 0.0
+    for b in range(nb):
+        last = abs(got[-1, b] - py[-1, b]) / abs(py[-1, b])
+        settled = float(np.abs((got[SETTLED_FROM:, b] - py[SETTLED_FROM:, b])
+                               / py[SETTLED_FROM:, b]).max())
+        worst_last, worst_settled = max(worst_last, last), max(worst_settled, settled)
+        print(f"  {b:>4} {py[-1, b]:>13.8f} {got[-1, b]:>13.8f} "
+              f"{last:>10.2e} {settled:>12.2e}")
+
+    print(f"\n  parts against the total, last step: "
+          f"py {abs(py[-1].sum() - py_total[-1]) / abs(py_total[-1]):.2e}   "
+          f"web {abs(got[-1].sum() - web['fx'][-1]) / abs(web['fx'][-1]):.2e}")
+    print(f"  worst relative: last step {worst_last:.2e} (band {TOL_LAST:.0e}), "
+          f"settled {worst_settled:.2e} (band {TOL_SETTLED:.0e})")
+
+    ok = worst_last <= TOL_LAST and worst_settled <= TOL_SETTLED
+    print("  " + ("within band" if ok else "OUT OF BAND: the two no longer agree "
+                                           "on how the force divides"))
+    return ok
 
 
 def main(steps: int):
@@ -98,4 +178,8 @@ def main(steps: int):
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]) if len(sys.argv) > 1 else 20)
+    args = [a for a in sys.argv[1:] if a != "--bodies"]
+    n = int(args[0]) if args else 20
+    if "--bodies" not in sys.argv:
+        main(n)
+    raise SystemExit(0 if bodies_report(n) else 1)

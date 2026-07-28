@@ -60,4 +60,4 @@ if __name__ == "__main__":
               f"{r.validity.verdict:>12}  {','.join(bad) if bad else 'none'}")
         out = Path(__file__).parent / "out"
         out.mkdir(exist_ok=True)
-        r.dump(out / f"{spec.name}.json")
+        r.dump(out / f"{spec.name}.json", spec)

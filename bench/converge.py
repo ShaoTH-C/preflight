@@ -99,7 +99,7 @@ def sweep(label, xlabel, jobs, fit_x=None):
     rows, saved = [], {}
     for x, key, sp in jobs:
         r = cases.run(sp, sample_every=2)
-        saved[key] = r.to_dict()
+        saved[key] = r.to_dict() | {"spec": sp.to_dict()}
         got = row(x, r)
         if got:
             rows.append(got)

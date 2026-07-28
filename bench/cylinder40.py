@@ -146,6 +146,7 @@ if __name__ == "__main__":
         sp, r, sep, wall = run_one(n)
         report(n, r, sep, wall)
         with open(OUT / f"{sp.name}.json", "w", encoding="utf-8") as f:
-            json.dump(r.to_dict() | {"separation": sep, "wall_s": wall}, f, indent=1)
+            json.dump(r.to_dict() | {"spec": sp.to_dict(),
+                                     "separation": sep, "wall_s": wall}, f, indent=1)
 
     fit_all()
