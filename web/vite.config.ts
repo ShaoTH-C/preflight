@@ -6,6 +6,10 @@ const contract = fileURLToPath(new URL('../contract/contract.ts', import.meta.ur
 export default defineConfig({
   base: './',
   resolve: { alias: { '@contract': contract } },
-  server: { fs: { allow: ['..'] } },
+  server: {
+    fs: { allow: ['..'] },
+    // tsc and vite build write in here, a reload would kill a headless run
+    watch: { ignored: ['**/dist/**', '**/*.tsbuildinfo'] },
+  },
   build: { target: 'es2022' },
 });
