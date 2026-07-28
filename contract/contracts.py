@@ -254,9 +254,15 @@ class Result:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
-    def dump(self, path) -> None:
+    def dump(self, path, spec: CaseSpec | None = None) -> None:
+        """Pass the spec too, the hash alone cannot rebuild the case"""
+        out = self.to_dict()
+        if spec is not None:
+            if spec.hash() != self.spec_hash:
+                raise ValueError("spec does not match the result's spec_hash")
+            out["spec"] = spec.to_dict()
         with open(path, "w", encoding="utf-8") as f:
-            json.dump(self.to_dict(), f, indent=2)
+            json.dump(out, f, indent=2)
 
 
 COMPARE_TOL = {
