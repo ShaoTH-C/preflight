@@ -247,8 +247,10 @@ def test_a_bare_disc_reports_a_sane_check_table():
     assert not ({"resolution_body", "resolution_bl", "blockage", "domain_upstream",
                  "domain_downstream", "section_regime", "multi_body", "geometry",
                  "body_leakage"} & set(got))
-    assert got["physics_regime"].status == "UNVALIDATED"
-    assert "not in the reference set" in got["physics_regime"].note
+    regime = got["physics_regime"]
+    assert regime.status == "UNVALIDATED"
+    assert "cylinder" not in (regime.threshold + regime.ref).lower()
+    assert "disc" in regime.threshold
 
     from wakelab import validity
 

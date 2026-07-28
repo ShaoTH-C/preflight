@@ -358,7 +358,21 @@ def _physics_regime(spec):
         return
 
     onset = refdata.CYLINDER_3D_ONSET_RE
-    if spec.body is not None and spec.body.kind == "circle":
+    if spec.body is None:
+        yield Check(
+            id="physics_regime",
+            status="UNVALIDATED",
+            measured=float(re),
+            threshold="no 3D transition Re for a plane actuator disc is on file",
+            note="a real rotor wake is three-dimensional at every Re, and nothing here "
+                 "says at what Re a plane disc's wake stops being a two-dimensional "
+                 "question. actuator_disc already holds this case down for the model "
+                 "itself; this one is about the flow it is put in",
+            ref="none",
+        )
+        return
+
+    if spec.body.kind == "circle":
         status = "OK" if re < onset else "UNVALIDATED"
         note = ("the real wake becomes three-dimensional above this Re, so a converged "
                 "2D answer here is answering a different question")

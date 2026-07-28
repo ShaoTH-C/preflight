@@ -84,6 +84,12 @@ const SPECS: Record<string, CaseSpec> = {
       points: null, ref: null, aspect: 1,
     }],
   },
+  DISCONLY: {
+    ...external('DISCONLY_re200', 200, { lx: 16, ly: 10, nx: 320, ny: 200 },
+      { kind: 'circle', x: 5, y: 5, d: 1.0, angle_deg: 0 }),
+    body: null,
+    disks: [{ x: 5, y: 5, span: 1.0, angle_deg: 0, ct: 0.735, thickness: 0.1 }],
+  },
   PLAN: {
     ...external('PLAN_re100', 100, { lx: 24, ly: 12, nx: 480, ny: 240 },
       { kind: 'circle', x: 8, y: 6, d: 1.0, angle_deg: 0 }),
@@ -229,6 +235,9 @@ const CASES: Record<string, Args> = {
     cycles: 12.0, peak_fraction: 0.9, cd_pen: 1.3, cd_cv: 1.31 },
   TANDEM: { spec: 'TANDEM', max_cfl: 0.4, max_div: 1e-3, diffusion_number: 0.08,
     cycles: 12.0, peak_fraction: 0.9, cd_pen: 1.3, cd_cv: 1.31 },
+  DISCONLY: { spec: 'DISCONLY', max_cfl: 0.4, max_div: 1e-3, diffusion_number: 0.08,
+    cycles: 12.0, peak_fraction: 0.9, cd_pen: 1.3, cd_cv: 1.31,
+    area_raster: 0.0, area_nominal: 0.0, leak_max: 0.0, leak_mean: 0.0 },
   PLAN: { spec: 'PLAN', max_cfl: 0.4, max_div: 1e-3, diffusion_number: 0.08,
     cycles: 12.0, peak_fraction: 0.9, cd_pen: 1.3, cd_cv: 1.31 },
   SECTION: { spec: 'SECTION', max_cfl: 0.4, max_div: 1e-3, diffusion_number: 0.08,
