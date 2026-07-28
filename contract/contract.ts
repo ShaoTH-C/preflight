@@ -1,12 +1,12 @@
 // mirror of contracts.py
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export type Status = 'OK' | 'MARGINAL' | 'UNVALIDATED' | 'INVALID';
 
 export const STATUS_ORDER: Status[] = ['OK', 'MARGINAL', 'UNVALIDATED', 'INVALID'];
 
-export type BodyKind = 'circle' | 'square' | 'naca' | 'polygon';
+export type BodyKind = 'circle' | 'square' | 'naca' | 'polygon' | 'ellipse' | 'rect';
 
 export interface Domain {
   lx: number; // in units of d
@@ -24,6 +24,7 @@ export interface Body {
   naca?: string | null;
   points?: number[][] | null;
   ref?: 'frontal' | 'chord' | null;
+  aspect: number;
 }
 
 export function refKind(body: Body): 'frontal' | 'chord' {
@@ -76,6 +77,7 @@ export function momentumToTwoD(ctM: number): number {
 export interface CaseSpec {
   name: string;
   kind: 'external' | 'cavity';
+  view: 'side' | 'top';
   domain: Domain;
   flow: Flow;
   time: Time;
@@ -104,6 +106,16 @@ export interface Validity {
   checks: Check[];
 }
 
+export interface BodyScalars {
+  cd_mean: number | null;
+  cd_rms: number | null;
+  cl_mean: number | null;
+  cl_rms: number | null;
+  cl_max: number | null;
+  ref: string;
+  h_ref: number;
+}
+
 export interface Scalars {
   cd_mean: number | null;
   cd_rms: number | null;
@@ -114,13 +126,17 @@ export interface Scalars {
   st: number | null;
   recirc_len: number | null;
   sep_angle_deg: number | null;
+  per_body?: BodyScalars[] | null;
 }
 
 export interface Result {
   spec_hash: string;
   solver: { name: string; version: string; backend: string };
   scalars: Scalars;
-  series: { t: number[]; cd: number[]; cl: number[]; div_max: number[] };
+  series: {
+    t: number[]; cd: number[]; cl: number[]; div_max: number[];
+    cd_body?: number[][] | null; cl_body?: number[][] | null;
+  };
   validity: Validity;
   perf: Record<string, number>;
   version: number;
@@ -153,7 +169,8 @@ export function worst(checks: Check[]): Status {
 }
 
 export function lRef(spec: CaseSpec): number {
-  return spec.kind === 'cavity' ? spec.domain.lx : spec.body!.d;
+  if (spec.kind === 'cavity') return spec.domain.lx;
+  return spec.body ? spec.body.d : spec.disks![0].span;
 }
 
 export function nu(spec: CaseSpec): number {

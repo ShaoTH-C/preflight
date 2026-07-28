@@ -16,14 +16,17 @@ function spec(cellsPerD: number): CaseSpec {
   return {
     name: 'leakcheck',
     kind: 'external',
+    view: 'side',
     domain: { lx, ly, nx: lx * cellsPerD, ny: ly * cellsPerD },
     flow: { re: 200, u_inf: 1, inlet: 'uniform', walls: 'slip' },
     time: { t_end: 1e6, t_stats_start: 0, dt: null, cfl_target: 0.5 },
     body: {
       kind: 'naca', x: 4, y: 3, d: 1, angle_deg: 4, naca: '2412', points: null, ref: null,
+      aspect: 1,
     },
     extra: [{
       kind: 'naca', x: 6.5, y: 3, d: 0.6, angle_deg: -4, naca: '0012', points: null, ref: null,
+      aspect: 1,
     }],
     numerics: DEFAULT_NUMERICS,
     version: SCHEMA_VERSION,

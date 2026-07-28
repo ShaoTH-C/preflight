@@ -8,12 +8,12 @@ import math
 from dataclasses import dataclass, field, asdict
 from typing import Any, Literal
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # order matters, the verdict is the max
 STATUS_ORDER = ("OK", "MARGINAL", "UNVALIDATED", "INVALID")
 
-BodyKind = Literal["circle", "square", "naca", "polygon"]
+BodyKind = Literal["circle", "square", "naca", "polygon", "ellipse", "rect"]
 Status = Literal["OK", "MARGINAL", "UNVALIDATED", "INVALID"]
 
 
@@ -44,6 +44,8 @@ class Body:
     points: list[list[float]] | None = None  # closed polygon, unit scale, centered
     # None picks the chord for naca, the projected height for the rest
     ref: Literal["frontal", "chord"] | None = None
+    # cross-stream extent over d, only ellipse and rect read it
+    aspect: float = 1.0
 
     def ref_kind(self) -> str:
         return self.ref or ("chord" if self.kind == "naca" else "frontal")
@@ -113,6 +115,7 @@ class CaseSpec:
     flow: Flow
     time: Time
     kind: Literal["external", "cavity"] = "external"
+    view: Literal["side", "top"] = "side"
     body: Body | None = None
     extra: list[Body] | None = None
     disks: list[Disk] | None = None
@@ -120,8 +123,8 @@ class CaseSpec:
     version: int = SCHEMA_VERSION
 
     def __post_init__(self):
-        if self.kind == "external" and self.body is None:
-            raise ValueError("external case needs a body")
+        if self.kind == "external" and self.body is None and not self.disks:
+            raise ValueError("external case needs a body or a disc")
         # [] and None are the same case and have to hash the same
         if not self.extra:
             self.extra = None
@@ -134,7 +137,9 @@ class CaseSpec:
 
     @property
     def l_ref(self) -> float:
-        return self.domain.lx if self.kind == "cavity" else self.body.d
+        if self.kind == "cavity":
+            return self.domain.lx
+        return self.body.d if self.body else self.disks[0].span
 
     @property
     def nu(self) -> float:
@@ -152,6 +157,7 @@ class CaseSpec:
         return CaseSpec(
             name=d["name"],
             kind=d.get("kind", "external"),
+            view=d.get("view", "side"),
             domain=Domain(**d["domain"]),
             body=Body(**body) if body else None,
             extra=[Body(**b) for b in extra] if extra else None,
@@ -193,6 +199,17 @@ class Validity:
 
 
 @dataclass
+class BodyScalars:
+    cd_mean: float | None = None
+    cd_rms: float | None = None
+    cl_mean: float | None = None
+    cl_rms: float | None = None
+    cl_max: float | None = None
+    ref: str = "frontal"
+    h_ref: float = 1.0
+
+
+@dataclass
 class Scalars:
     cd_mean: float | None = None
     cd_rms: float | None = None
@@ -203,6 +220,8 @@ class Scalars:
     st: float | None = None
     recirc_len: float | None = None
     sep_angle_deg: float | None = None
+    # same order as CaseSpec.bodies, None for a single body
+    per_body: list[BodyScalars] | None = None
 
 
 @dataclass
@@ -211,6 +230,8 @@ class Series:
     cd: list[float] = field(default_factory=list)
     cl: list[float] = field(default_factory=list)
     div_max: list[float] = field(default_factory=list)
+    cd_body: list[list[float]] | None = None
+    cl_body: list[list[float]] | None = None
 
 
 @dataclass

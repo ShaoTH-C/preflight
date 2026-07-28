@@ -11,10 +11,11 @@ function external(
   return {
     name,
     kind: 'external',
+    view: 'side',
     domain: dom,
     flow: { re, u_inf: 1.0, inlet: 'uniform', walls: 'slip' },
     time: { t_end: 60.0, t_stats_start: 20.0, dt: null, cfl_target: 0.4 },
-    body: { ...body, naca: null, points: null },
+    body: { ...body, naca: null, points: null, aspect: 1 },
     numerics: DEFAULT_NUMERICS,
     version: SCHEMA_VERSION,
   };
@@ -24,6 +25,7 @@ function cavity(name: string, re: number): CaseSpec {
   return {
     name,
     kind: 'cavity',
+    view: 'side',
     domain: { lx: 1.0, ly: 1.0, nx: 64, ny: 64 },
     flow: { re, u_inf: 1.0, inlet: 'uniform', walls: 'noslip' },
     time: { t_end: 30.0, t_stats_start: 20.0, dt: null, cfl_target: 0.4 },
@@ -55,7 +57,7 @@ const SPECS: Record<string, CaseSpec> = {
       { kind: 'circle', x: 8, y: 6, d: 1.0, angle_deg: 0 }),
     extra: [{
       kind: 'naca', x: 12, y: 6, d: 0.5, angle_deg: -2, naca: '0012',
-      points: null, ref: null,
+      points: null, ref: null, aspect: 1,
     }],
   },
   DISC: {
@@ -70,7 +72,7 @@ SPECS.SECTION = {
   ...SPECS.SECTION,
   body: {
     kind: 'naca', x: 8, y: 6, d: 1.0, angle_deg: 4, naca: '2412',
-    points: null, ref: null,
+    points: null, ref: null, aspect: 1,
   },
 };
 

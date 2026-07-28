@@ -88,6 +88,7 @@ export function buildSpec(s: Settings): CaseSpec {
     naca: '0012',
     points: null,
     ref: null,
+    aspect: 1,
   }] : null;
   const disks: Disk[] | null = s.disc ? [{
     x: x + s.discGap,
@@ -101,6 +102,7 @@ export function buildSpec(s: Settings): CaseSpec {
     name: `${s.shape === 'polygon' ? s.sectionName || 'section' : s.shape}`
       + `${s.tail ? '-tail' : ''}${s.disc ? '-disc' : ''}-re${s.re}`,
     kind: 'external',
+    view: 'side',
     domain: { lx: s.lx, ly: s.ly, nx, ny },
     flow: { re: s.re, u_inf: 1, inlet: 'uniform', walls: 'slip' },
     time: { t_end: 1e6, t_stats_start: s.tStats, dt: null, cfl_target: 0.5 },
@@ -116,6 +118,7 @@ export function buildSpec(s: Settings): CaseSpec {
       points: s.shape === 'polygon' ? s.points : null,
       // polygon would default to its projected height
       ref: s.shape === 'polygon' ? 'chord' : null,
+      aspect: 1,
     },
     numerics: DEFAULT_NUMERICS,
     version: SCHEMA_VERSION,
