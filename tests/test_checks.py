@@ -87,6 +87,74 @@ def test_the_disc_spread_numbers_agree_with_each_other():
     assert f"6 that {spread[1]}% is not" in check.ref
 
 
+def test_the_naca_6409_thickness_in_the_resolution_comment_is_the_real_one():
+    import numpy as np
+
+    from contract.contracts import Body
+    from wakelab import geometry
+
+    def across(code):
+        poly = geometry.contour(Body(kind="naca", x=0, y=0, d=1.0, naca=code))
+        return float(min(np.ptp(poly[:, 0]), np.ptp(poly[:, 1]))) * 16
+
+    assert f"{across('6409'):.1f}" == "1.9"
+    assert f"{across('0009'):.1f}" == "1.4", "the number the comment used to quote"
+
+    src = (Path(__file__).resolve().parents[1] / "wakelab/validity.py").read_text(
+        encoding="utf-8")
+    assert "6409 at 16 cells per chord is 1.9 cells across" in src
+
+
+def test_an_outline_that_encloses_no_area_is_invalid_not_absent():
+    from contract.contracts import Body, CaseSpec, Domain, Flow, Time
+    from wakelab import geometry, validity
+
+    crossed = [[-0.5, -0.25], [0.5, 0.2500001], [0.5, -0.25], [-0.5, 0.25]]
+    body = Body(kind="polygon", x=8.0, y=6.0, d=1.0, points=crossed)
+    assert 0 < geometry.nominal_area(body) < 1e-6, "the residue this exists for"
+
+    spec = CaseSpec(
+        name="crossed", kind="external",
+        domain=Domain(lx=20.0, ly=12.0, nx=400, ny=240),
+        body=body,
+        flow=Flow(re=100.0, u_inf=1.0),
+        time=Time(t_end=1.0, t_stats_start=0.0),
+    )
+    got = {c.id: c for c in validity.assess(
+        spec, max_cfl=0.4, max_div=1e-12, diffusion_number=0.08,
+        area_raster=0.25, area_nominal=geometry.nominal_area(body)).checks}
+
+    assert got["geometry"].status == "INVALID"
+    assert got["geometry"].measured is None, "no garbage ratio in the table"
+    assert "encloses no area" in got["geometry"].note
+
+    square = [[-0.5, -0.25], [0.5, 0.25], [0.5, -0.25], [-0.5, 0.25]]
+    exact = Body(kind="polygon", x=8.0, y=6.0, d=1.0, points=square)
+    assert geometry.nominal_area(exact) == 0.0
+    spec.body = exact
+    still = {c.id: c for c in validity.assess(
+        spec, max_cfl=0.4, max_div=1e-12, diffusion_number=0.08,
+        area_raster=0.25, area_nominal=0.0).checks}
+    assert still["geometry"].status == "INVALID"
+
+
+def test_a_body_smaller_than_a_cell_takes_the_same_branch():
+    from contract.contracts import Body, CaseSpec, Domain, Flow, Time
+    from wakelab import geometry, validity
+
+    spec = CaseSpec(
+        name="tiny", kind="external",
+        domain=Domain(lx=20.0, ly=12.0, nx=100, ny=60),
+        body=Body(kind="circle", x=8.0, y=6.0, d=0.1),
+        flow=Flow(re=100.0, u_inf=1.0),
+        time=Time(t_end=1.0, t_stats_start=0.0),
+    )
+    got = {c.id: c for c in validity.assess(
+        spec, max_cfl=0.4, max_div=1e-12, diffusion_number=0.08,
+        area_raster=0.0, area_nominal=geometry.nominal_area(spec.body)).checks}
+    assert got["geometry"].status == "INVALID"
+
+
 def test_the_domain_bands_are_measured_on_the_worst_body_not_the_first():
     from contract.contracts import Body, CaseSpec, Domain, Flow, Time
     from wakelab import validity

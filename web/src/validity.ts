@@ -164,7 +164,20 @@ function numerics(
   ];
 }
 
-function geometry(areaRaster: number, areaNominal: number): Check[] {
+function geometry(areaRaster: number, areaNominal: number, h: number): Check[] {
+  if (!(areaNominal > h * h)) {
+    return [{
+      id: 'geometry',
+      status: 'INVALID',
+      measured: null,
+      threshold: '<=1% area error vs the nominal shape',
+      note: 'the outline encloses no area to compare against - under one cell '
+        + 'of it. An outline that crosses itself cancels its own area, and a '
+        + 'shape smaller than a cell was never going to be resolved; either '
+        + 'way the shape the solver sees is not the shape that was asked for',
+      ref: 'own discretisation',
+    }];
+  }
   const err = Math.abs(areaRaster - areaNominal) / areaNominal;
   return [{
     id: 'geometry',
@@ -472,7 +485,9 @@ export function assess(a: AssessArgs): Validity {
   checks.push(...sectionRegime(spec));
   checks.push(...resolution(spec, cellSize(spec)));
   checks.push(...domain(spec));
-  if (a.areaNominal) checks.push(...geometry(a.areaRaster ?? NaN, a.areaNominal));
+  if (a.areaNominal != null) {
+    checks.push(...geometry(a.areaRaster ?? NaN, a.areaNominal, cellSize(spec)));
+  }
   checks.push(...leakage(spec, a.leakMax ?? null, a.leakMean ?? null, spec.flow.u_inf));
   checks.push(...statistics(a.cycles ?? 0.0, a.peakFraction ?? 0.0, a.steady ?? false));
   checks.push(...forceConsistency(a.cdPen ?? null, a.cdCv ?? null));

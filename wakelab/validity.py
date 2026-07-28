@@ -31,6 +31,7 @@ def _resolution(spec, h):
 
     from wakelab import geometry
 
+    # the thinnest dimension counts, a NACA 6409 at 16 cells per chord is 1.9 cells across
     def narrowest(body):
         poly = geometry.contour(body)
         if poly is None:
@@ -138,7 +139,21 @@ def _numerics(max_cfl, max_div, diffusion_number, u_inf, d):
     )
 
 
-def _geometry(area_raster, area_nominal):
+def _geometry(area_raster, area_nominal, h):
+    # A self-crossing outline cancels its own area
+    if not area_nominal > h * h:
+        yield Check(
+            id="geometry",
+            status="INVALID",
+            measured=None,
+            threshold="<=1% area error vs the nominal shape",
+            note="the outline encloses no area to compare against - under one cell "
+                 "of it. An outline that crosses itself cancels its own area, and a "
+                 "shape smaller than a cell was never going to be resolved; either "
+                 "way the shape the solver sees is not the shape that was asked for",
+            ref="own discretisation",
+        )
+        return
     err = abs(area_raster - area_nominal) / area_nominal
     yield Check(
         id="geometry",
@@ -405,8 +420,8 @@ def assess(spec, *, max_cfl, max_div, diffusion_number, area_raster=None,
     checks += list(_section_regime(spec))
     checks += list(_resolution(spec, spec.domain.h))
     checks += list(_domain(spec))
-    if area_nominal:
-        checks += list(_geometry(area_raster, area_nominal))
+    if area_nominal is not None:
+        checks += list(_geometry(area_raster, area_nominal, spec.domain.h))
     checks += list(_leakage(spec, leak_max, leak_mean, spec.flow.u_inf))
     checks += list(_statistics(cycles, peak_fraction, steady))
     checks += list(_force_consistency(cd_pen, cd_cv))

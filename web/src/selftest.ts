@@ -65,6 +65,16 @@ const SPECS: Record<string, CaseSpec> = {
       { kind: 'circle', x: 8, y: 6, d: 1.0, angle_deg: 0 }),
     disks: [{ x: 14, y: 6, span: 0.4, angle_deg: 0, ct: 0.85, thickness: 0.0625 }],
   },
+  // the outline crosses itself, so its area cancels
+  CROSSED: {
+    ...external('CROSSED_re100', 100, { lx: 20, ly: 12, nx: 400, ny: 240 },
+      { kind: 'circle', x: 8, y: 6, d: 1.0, angle_deg: 0 }),
+    body: {
+      kind: 'polygon', x: 8, y: 6, d: 1.0, angle_deg: 0, naca: null,
+      points: [[-0.5, -0.25], [0.5, 0.2500001], [0.5, -0.25], [-0.5, 0.25]],
+      ref: null, aspect: 1,
+    },
+  },
   // the first body is not the worst one here
   TANDEM: {
     ...external('TANDEM_re100', 100, { lx: 20, ly: 12, nx: 400, ny: 240 },
@@ -213,6 +223,9 @@ const CASES: Record<string, Args> = {
   TAIL: { spec: 'TAIL', max_cfl: 0.4, max_div: 1e-3, diffusion_number: 0.08,
     cycles: 12.0, peak_fraction: 0.9, cd_pen: 1.3, cd_cv: 1.31 },
   DISC: { spec: 'DISC', max_cfl: 0.4, max_div: 1e-3, diffusion_number: 0.08,
+    cycles: 12.0, peak_fraction: 0.9, cd_pen: 1.3, cd_cv: 1.31 },
+  CROSSED: { spec: 'CROSSED', max_cfl: 0.4, max_div: 1e-3, diffusion_number: 0.08,
+    area_raster: 0.25, area_nominal: 5e-8,
     cycles: 12.0, peak_fraction: 0.9, cd_pen: 1.3, cd_cv: 1.31 },
   TANDEM: { spec: 'TANDEM', max_cfl: 0.4, max_div: 1e-3, diffusion_number: 0.08,
     cycles: 12.0, peak_fraction: 0.9, cd_pen: 1.3, cd_cv: 1.31 },
