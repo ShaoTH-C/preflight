@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import inspect
+
 import numpy as np
 import pytest
 
@@ -25,6 +27,10 @@ def _prov():
 
 def _rung(lo, hi, level, metric="zeta_sp"):
     return specdb.ScalarRequirement(metric, lo, hi, "-", level, "*", ("*",), _prov())
+
+
+def _box(x0, x1, y0, y1):
+    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], float)
 
 
 @pytest.mark.parametrize("value,expected", [
@@ -113,12 +119,14 @@ def test_the_verdict_carries_its_provenance():
     assert "3.2.2.1.2" in classify_scalar(0.4, LADDER).note
 
 
+@pytest.mark.parametrize("correlation", [0.0, 1.0])
 @pytest.mark.parametrize("point", [
     (0.50, np.log10(0.5)), (0.32, np.log10(0.5)), (0.26, np.log10(0.5)),
     (0.35, np.log10(0.10)), (0.10, np.log10(0.001)),
 ])
-def test_the_verdict_does_not_depend_on_the_seed(point):
-    verdicts = {classify_point(point, CAP, seed=s).verdict for s in range(20)}
+def test_the_verdict_does_not_depend_on_the_seed(point, correlation):
+    verdicts = {classify_point(point, CAP, seed=s, correlation=correlation).verdict
+                for s in range(20)}
     assert len(verdicts) == 1, f"{point} gave {[v.name for v in verdicts]}"
 
 
@@ -167,22 +175,49 @@ def test_a_provisional_boundary_says_so_in_every_result():
     assert "PROVISIONAL" in classify_point((0.32, np.log10(0.5)), CAP).summary()
 
 
-def test_correlated_tracing_error_keeps_the_levels_nested():
+def _nested_fraction(correlation, n=20000, seed=0):
     b2, b3 = CAP.by_level(2), CAP.by_level(3)
-    n = 4000
-    for correlation, floor in ((0.0, 0.50), (1.0, 0.999)):
-        rng = np.random.default_rng(0)
-        shared = rng.standard_normal((n, 1, 2)) if correlation else None
+    rng = np.random.default_rng(seed)
+    shared = rng.standard_normal((n, 1, 2)) if correlation else None
 
-        def draw(b, _c=correlation, _s=shared, _r=rng):
-            v = b.vertices + _r.normal(size=(n, b.n_vertices, 2)) * b.sigma * np.sqrt(1 - _c)
-            return v if _s is None else v + _s * b.sigma.mean(axis=0) * np.sqrt(_c)
+    def draw(b):
+        v = b.vertices + rng.normal(size=(n, b.n_vertices, 2)) * b.sigma * np.sqrt(1 - correlation)
+        return v if shared is None else v + shared * b.sigma.mean(axis=0) * np.sqrt(correlation)
 
-        v2, v3 = draw(b2), draw(b3)
-        nested = np.ones(n, bool)
-        for k in range(b2.n_vertices):
-            nested &= specdb.points_in_polygon(v3, v2[:, k, :])
-        assert nested.mean() >= floor, f"correlation={correlation}: {nested.mean():.3f}"
+    v2, v3 = draw(b2), draw(b3)
+    nested = np.ones(n, bool)
+    for k in range(b2.n_vertices):
+        nested &= specdb.points_in_polygon(v3, v2[:, k, :])
+    return float(nested.mean())
+
+
+@pytest.mark.parametrize("correlation,expected", [
+    (0.0, 0.628), (0.9, 0.984), (0.99, 1.0), (1.0, 1.0),
+])
+def test_correlated_tracing_error_keeps_the_levels_nested(correlation, expected):
+    assert _nested_fraction(correlation) == pytest.approx(expected, abs=5e-4)
+
+
+def test_the_nesting_guarantee_rests_on_the_shipped_sigma_being_uniform():
+    prov = _prov()
+    inner = specdb.TracedBoundary(2, "B", ("*",), _box(0.20, 2.0, -1.42, 1.0), 0.02, prov)
+    outer = specdb.TracedBoundary(3, "B", ("*",), _box(0.15, 3.0, -2.00, 2.0), 0.20, prov)
+
+    n = 20000
+    rng = np.random.default_rng(0)
+    shared = rng.standard_normal((n, 1, 2))
+    vi = inner.vertices + shared * inner.sigma.mean(axis=0)
+    vo = outer.vertices + shared * outer.sigma.mean(axis=0)
+
+    nested = np.ones(n, bool)
+    for k in range(vi.shape[1]):
+        nested &= specdb.points_in_polygon(vo, vi[:, k, :])
+    assert nested.mean() == pytest.approx(0.606, abs=5e-4)
+
+
+def test_the_default_correlation_keeps_the_shipped_levels_nested():
+    default = inspect.signature(classify_point).parameters["correlation"].default
+    assert _nested_fraction(default) == 1.0, f"correlation={default} breaks the nesting"
 
 
 def test_the_correlation_model_moves_the_probabilities_but_not_the_verdict():
@@ -191,6 +226,42 @@ def test_the_correlation_model_moves_the_probabilities_but_not_the_verdict():
     assert {r.verdict for r in results} == {Verdict.WITHIN_DIGITIZATION_UNCERTAINTY}
     p1 = [r.probabilities[Verdict.LEVEL_1] for r in results]
     assert p1[0] < p1[-1] - 0.03, f"the correlation model should matter, got {p1}"
+
+
+def test_the_probability_the_correlation_choice_costs_is_the_number_in_the_docstring():
+    pt = (0.26, np.log10(0.5))
+
+    def p_of(correlation):
+        r = classify_point(pt, CAP, n_draws=20000, correlation=correlation, seed=0)
+        return r.probabilities[Verdict.LEVEL_1]
+
+    assert p_of(0.0) == pytest.approx(0.128, abs=5e-4)
+    assert p_of(1.0) == pytest.approx(0.211, abs=5e-4)
+
+    p_rejected, kept = _p_level_1_rejecting_impossible_draws(pt)
+    assert p_rejected == pytest.approx(0.070, abs=5e-4)
+    assert kept == pytest.approx(0.143, abs=5e-4)
+
+    for c in (0.0, 1.0):
+        assert classify_point(pt, CAP, n_draws=20000, correlation=c).is_uncertain
+
+
+def _p_level_1_rejecting_impossible_draws(point, n_draws=20000, seed=0):
+    ordered = sorted(CAP.boundaries, key=lambda b: b.level)
+    rng = np.random.default_rng(seed)
+    pts = np.repeat(np.asarray(point, float)[None, :], n_draws, axis=0)
+    verts, level_of_draw = {}, np.full(n_draws, 3, dtype=int)
+    for b in reversed(ordered):
+        v = b.vertices + rng.normal(size=(n_draws, b.n_vertices, 2)) * b.sigma
+        verts[b.level] = v
+        level_of_draw = np.where(specdb.points_in_polygon(v, pts), b.level - 1, level_of_draw)
+
+    ok = np.ones(n_draws, bool)
+    for inner, outer in ((1, 2), (2, 3)):
+        for k in range(verts[inner].shape[1]):
+            ok &= specdb.points_in_polygon(verts[outer], verts[inner][:, k, :])
+    kept = level_of_draw[ok]
+    return float(np.count_nonzero(kept == 0) / len(kept)), float(ok.mean())
 
 
 def test_an_out_of_range_correlation_is_refused():

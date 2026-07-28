@@ -210,9 +210,15 @@ def classify_point(point: Sequence[float] | np.ndarray,
                    n_draws: int = 2000,
                    input_sigma: float | Sequence[float] | np.ndarray = 0.0,
                    vertex_sigma_scale: float = 1.0,
-                   correlation: float = 0.0,
+                   correlation: float = 1.0,
                    flip_fraction: float = DEFAULT_FLIP_FRACTION,
                    seed: int | None = 0) -> Classification:
+    """Level of a point against traced boundaries, by Monte Carlo.
+
+    correlation: share of the tracing error common to the whole figure, 0 to 1. Below 1 some
+    draws no longer have Level 1 inside Level 2.
+    vertex_sigma_scale: 0 takes the boundary as exact
+    """
     p = np.asarray(point, float).reshape(2)
     if n_draws < 1:
         raise ValueError(f"n_draws must be positive, got {n_draws}")
@@ -317,13 +323,15 @@ def boundary_crossing_width(boundary_set: BoundarySet,
                             fixed: float,
                             n_draws: int = 2000,
                             input_sigma: float | Sequence[float] | np.ndarray = 0.0,
+                            correlation: float = 1.0,
                             flip_fraction: float = DEFAULT_FLIP_FRACTION,
                             seed: int | None = 0) -> tuple[float, float, float]:
+    """(lo, hi, width) of the uncertain band, nan when the sweep never enters it."""
     flagged = []
     for s in np.asarray(sweep, float):
         pt = (s, fixed) if axis == 0 else (fixed, s)
         r = classify_point(pt, boundary_set, n_draws=n_draws, input_sigma=input_sigma,
-                           flip_fraction=flip_fraction, seed=seed)
+                           correlation=correlation, flip_fraction=flip_fraction, seed=seed)
         if r.is_uncertain:
             flagged.append(float(s))
     if not flagged:
