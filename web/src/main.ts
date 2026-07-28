@@ -299,47 +299,55 @@ async function collectStats() {
   }
 }
 
-async function frame() {
-  const mine = generation;
-  const active = rig;
-  if (!running || !active) return;
-  const started = performance.now();
+let looping = false;
 
+async function frame() {
+  if (looping) return;
+  looping = true;
   try {
-    const samples = await active.solver.run(BATCH);
-    if (mine !== generation) return;
-    if (active.solver.steps === BATCH) await view.readStats();
-    if (mine !== generation) return;
-    for (const s of samples) {
-      const [cd, cl] = active.solver.coefficients(s.fx, s.fy);
-      if (!Number.isFinite(cd) || !Number.isFinite(cl)) {
-        halt(`solve diverged at t = ${s.t.toFixed(3)}; ${active.solver.sorSweeps < SOR_DIVERGES_BELOW
-          ? `${active.solver.sorSweeps} pressure sweeps is below ${SOR_DIVERGES_BELOW}, which diverges on its own`
-          : 'no cause is measured here — more pressure sweeps or a finer grid is the usual fix'}`);
+    while (running && rig) {
+      const mine = generation;
+      const active = rig;
+      const started = performance.now();
+      try {
+        const samples = await active.solver.run(BATCH);
+        if (mine !== generation) continue;
+        if (active.solver.steps === BATCH) await view.readStats();
+        if (mine !== generation) continue;
+        for (const s of samples) {
+          const [cd, cl] = active.solver.coefficients(s.fx, s.fy);
+          if (!Number.isFinite(cd) || !Number.isFinite(cl)) {
+            halt(`solve diverged at t = ${s.t.toFixed(3)}; ${active.solver.sorSweeps < SOR_DIVERGES_BELOW
+              ? `${active.solver.sorSweeps} pressure sweeps is below ${SOR_DIVERGES_BELOW}, which diverges on its own`
+              : 'no cause is measured here — more pressure sweeps or a finer grid is the usual fix'}`);
+            return;
+          }
+          const own = active.solver.bodyCoefficients(s.fxBody, s.fyBody);
+          series.push(s.t, cd, cl, own.map((c) => c[0]), own.map((c) => c[1]));
+        }
+        maxDiv = Math.max(maxDiv ?? 0, await active.solver.maxDivergence());
+        if (mine !== generation) continue;
+        paint();
+        if (active.solver.steps % (STATS_EVERY * BATCH) < BATCH) await collectStats();
+      } catch (e) {
+        halt(String(e instanceof Error ? e.message : e));
         return;
       }
-      const own = active.solver.bodyCoefficients(s.fxBody, s.fyBody);
-      series.push(s.t, cd, cl, own.map((c) => c[0]), own.map((c) => c[1]));
+      if (mine !== generation) continue;
+
+      const rate = (BATCH / Math.max(1, performance.now() - started)) * 1000;
+      stepsPerSecond = stepsPerSecond === 0 ? rate : 0.8 * stepsPerSecond + 0.2 * rate;
+      refresh();
+
+      if (active.solver.errors.length > 0) {
+        halt(`WebGPU: ${active.solver.errors.join(' | ')}`);
+        return;
+      }
+      await new Promise((r) => requestAnimationFrame(r));
     }
-    maxDiv = Math.max(maxDiv ?? 0, await active.solver.maxDivergence());
-    if (mine !== generation) return;
-    paint();
-    if (active.solver.steps % (STATS_EVERY * BATCH) < BATCH) await collectStats();
-  } catch (e) {
-    halt(String(e instanceof Error ? e.message : e));
-    return;
+  } finally {
+    looping = false;
   }
-  if (mine !== generation) return;
-
-  const rate = (BATCH / Math.max(1, performance.now() - started)) * 1000;
-  stepsPerSecond = stepsPerSecond === 0 ? rate : 0.8 * stepsPerSecond + 0.2 * rate;
-  refresh();
-
-  if (active.solver.errors.length > 0) {
-    halt(`WebGPU: ${active.solver.errors.join(' | ')}`);
-    return;
-  }
-  if (running) requestAnimationFrame(() => void frame());
 }
 
 async function rebuild() {
