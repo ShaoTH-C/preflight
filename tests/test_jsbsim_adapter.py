@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import cache
+
 import numpy as np
 import pytest
 
@@ -10,14 +12,31 @@ from flyingqual.adapters.jsbsim_adapter import (  # noqa: E402
     augmentation_report,
     available_models,
     linearize,
+    linearize_lateral,
     trim,
 )
 from flyingqual.lti import pair_eigenvalues  # noqa: E402
 from flyingqual.metrics import cap  # noqa: E402
-from flyingqual.modes import identify_longitudinal, n_per_alpha, t_theta2  # noqa: E402
+from flyingqual.modes import G_FPS2, identify_longitudinal, n_per_alpha, t_theta2  # noqa: E402
 
 # jets only, piston models lose engine state going through ic/*
 CLEAN = [("B747", 20000, 350), ("f16", 10000, 300)]
+
+# T37 is the only bundled jet that trims and has no lateral augmentation
+LATERAL_CLEAN = [("T37", 10000, 200), ("B747", 20000, 350), ("737", 20000, 300)]
+
+
+@cache
+def lat(model, alt, kcas, integrate_step=False):
+    return linearize_lateral(model, alt, kcas, integrate_step=integrate_step)
+
+
+def classify(r):
+    modes = pair_eigenvalues(r.sys.eig())
+    osc = [m for m in modes if m.is_oscillatory]
+    real = sorted((m for m in modes if not m.is_oscillatory),
+                  key=lambda m: abs(m.eigenvalue.real), reverse=True)
+    return osc, real
 
 
 def test_models_are_bundled_with_the_wheel():
@@ -98,6 +117,109 @@ def test_augmentation_report_distinguishes_pitch_from_lateral():
 def test_unknown_model_raises():
     with pytest.raises(ValueError):
         linearize("definitely_not_an_aircraft", 10000, 250)
+    with pytest.raises(ValueError):
+        linearize_lateral("definitely_not_an_aircraft", 10000, 250)
+
+
+@pytest.mark.parametrize("model,alt,kcas", LATERAL_CLEAN, ids=[c[0] for c in LATERAL_CLEAN])
+def test_phi_dot_row_is_exact(model, alt, kcas):
+    r = lat(model, alt, kcas)
+    A = r.sys.A
+    assert r.phi_dot_row_error == 0.0, (
+        f"{model}: phi-dot row off by {r.phi_dot_row_error:.2e}; the ic round-trip is not "
+        "reproducing the commanded state"
+    )
+    assert A[3, 0] == 0.0 and A[3, 3] == 0.0, f"{model}: phi row {A[3]}"
+    theta0 = np.arctan(A[3, 2])
+    assert abs(theta0) < 0.1, f"{model}: implied theta0 {theta0:.4f} rad is not wings-level cruise"
+
+
+@pytest.mark.parametrize("model,alt,kcas", LATERAL_CLEAN, ids=[c[0] for c in LATERAL_CLEAN])
+def test_lateral_trim_is_actually_trimmed(model, alt, kcas):
+    r = lat(model, alt, kcas)
+    assert r.trim_residual < 1e-2, f"{model}: lateral residual {r.trim_residual:.3g}"
+    assert np.max(np.abs(r.x0)) < 1e-6, f"{model}: lateral state at trim {r.x0}"
+    assert r.trustworthy
+
+
+@pytest.mark.parametrize("model,alt,kcas", LATERAL_CLEAN, ids=[c[0] for c in LATERAL_CLEAN])
+def test_lateral_spectrum_is_one_pair_and_two_real_roots(model, alt, kcas):
+    osc, real = classify(lat(model, alt, kcas))
+    assert len(osc) == 1, f"{model}: {len(osc)} oscillatory pairs, expected dutch roll only"
+    assert len(real) == 2, f"{model}: {len(real)} real roots, expected roll and spiral"
+
+
+@pytest.mark.parametrize("model,alt,kcas,wn_lo,wn_hi,tau_lo,tau_hi", [
+    ("T37", 10000, 200, 1.5, 5.0, 0.2, 1.0),
+    ("B747", 20000, 350, 0.7, 2.0, 0.4, 1.6),
+    ("737", 20000, 300, 1.2, 3.2, 0.3, 1.4),
+], ids=["T37", "B747", "737"])
+def test_dutch_roll_and_roll_are_in_plausible_bands(model, alt, kcas, wn_lo, wn_hi,
+                                                    tau_lo, tau_hi):
+    osc, real = classify(lat(model, alt, kcas))
+    dr = osc[0]
+    assert wn_lo < dr.wn_rad_s < wn_hi, f"{model}: dutch roll wn={dr.wn_rad_s:.4f}"
+    assert 0.0 < dr.zeta < 0.6, f"{model}: dutch roll zeta={dr.zeta:.4f}"
+    tau_r = -1.0 / real[0].eigenvalue.real
+    assert tau_lo < tau_r < tau_hi, f"{model}: roll tau_R={tau_r:.4f} s"
+
+
+def test_t37_is_the_bare_airframe_lateral_case():
+    r = lat("T37", 10000, 200)
+    assert not r.augmented
+    assert augmentation_report("T37")["lateral_augmentation"] == []
+    osc, real = classify(r)
+    assert 0.05 < osc[0].zeta < 0.15, f"zeta_dr={osc[0].zeta:.4f}"
+    spiral = real[1].eigenvalue.real
+    assert spiral > 0, f"expected a divergent spiral, got {spiral:.6f}"
+    assert 40.0 < np.log(2) / spiral < 90.0, f"time to double {np.log(2) / spiral:.1f} s"
+
+
+def test_a_yaw_damper_shows_up_as_dutch_roll_damping_and_is_flagged():
+    r = lat("B747", 20000, 350)
+    assert r.augmented
+    assert any("yaw-damper" in n for n in augmentation_report("B747")["lateral_augmentation"])
+    assert any("not bare airframe" in n for n in r.notes)
+    zeta_b747 = classify(r)[0][0].zeta
+    zeta_t37 = classify(lat("T37", 10000, 200))[0][0].zeta
+    assert zeta_b747 > 3 * zeta_t37, f"B747 {zeta_b747:.4f} vs T37 {zeta_t37:.4f}"
+
+
+@pytest.mark.parametrize("model,alt,kcas", LATERAL_CLEAN, ids=[c[0] for c in LATERAL_CLEAN])
+def test_lateral_a_has_the_textbook_structure(model, alt, kcas):
+    r = lat(model, alt, kcas)
+    A = r.sys.A
+    u0 = r.x0_longitudinal[0]
+    assert -A[0, 2] == pytest.approx(u0, rel=0.15), f"{model}: A[0,2]={A[0,2]:.5g} u0={u0:.5g}"
+    theta0 = np.arctan(A[3, 2])
+    assert A[0, 3] == pytest.approx(G_FPS2 * np.cos(theta0), rel=0.02), f"{model}: {A[0,3]:.5f}"
+
+
+@pytest.mark.parametrize("model,alt,kcas", LATERAL_CLEAN, ids=[c[0] for c in LATERAL_CLEAN])
+def test_b_columns_are_aileron_then_rudder(model, alt, kcas):
+    B = lat(model, alt, kcas).sys.B
+    assert B.shape == (4, 2)
+    assert abs(B[1, 0]) > 3 * abs(B[1, 1]), f"{model}: roll row {B[1]}"
+    assert abs(B[2, 1]) > abs(B[2, 0]), f"{model}: yaw row {B[2]}"
+    assert np.all(B[3] == 0.0), f"{model}: a surface cannot appear in phi_dot: {B[3]}"
+
+
+def test_the_extra_integration_step_fabricates_rows_of_b():
+    good = lat("B747", 20000, 350)
+    bad = lat("B747", 20000, 350, True)
+
+    assert np.max(np.abs(good.sys.B[0])) < 1e-12, f"B747 has no rudder side force: {good.sys.B[0]}"
+    assert np.all(good.sys.B[3] == 0.0)
+    assert good.phi_dot_row_error == 0.0
+
+    assert bad.sys.B[0, 1] == pytest.approx(-1.044, rel=0.05)
+    assert abs(bad.sys.B[3, 1]) == pytest.approx(0.00305, rel=0.05)
+    assert bad.phi_dot_row_error == pytest.approx(3.08e-6, rel=0.1)
+
+    assert abs(lat("T37", 10000, 200).sys.B[0, 1]) > 1.0
+
+    assert bad.sys.B[1, 0] == pytest.approx(good.sys.B[1, 0], rel=0.01)
+    assert bad.sys.B[2, 1] == pytest.approx(good.sys.B[2, 1], rel=0.01)
 
 
 def test_the_extra_integration_step_is_pinned_in_the_elevator_column():
@@ -176,3 +298,27 @@ def test_the_achieved_delta_machinery_is_a_no_op_until_the_step_is_taken():
     leaky = ratios(True)
     assert leaky[1] == pytest.approx(0.9940, abs=5e-4), f"w axis {leaky[1]}"
     assert leaky[2] == pytest.approx(0.9934, abs=5e-4), f"q axis {leaky[2]}"
+
+
+def test_lateral_step_size_convergence_plateaus():
+    vals = []
+    for s in (4.0, 2.0, 1.0, 0.5):
+        vals.append(linearize_lateral("B747", 20000, 350, step_scale=s).sys.A[2, 0])
+    vals = np.array(vals)
+    spread = np.max(np.abs(vals - vals[-1]))
+    assert spread < 1e-3 * abs(vals[-1]) + 1e-9, f"A[2,0] over step scales: {vals}"
+
+    ratios = vals[:-1] / vals[1:]
+    assert np.all(np.abs(ratios - 2.0) > 0.5), f"looks like a 1/h artefact: {ratios}"
+
+
+def test_f16_lateral_is_documented_as_misbehaving_not_used_as_a_reference():
+    r = lat("f16", 10000, 300)
+    assert r.augmented
+    osc, _ = classify(r)
+    assert osc[0].zeta > 0.9, f"f16 zeta_dr={osc[0].zeta:.4f}"
+    ratio = -r.sys.A[0, 2] / r.x0_longitudinal[0]
+    assert ratio < 0.95, f"f16 -A[0,2]/u0 = {ratio:.5f}"
+    for model, alt, kcas in LATERAL_CLEAN:
+        rc = lat(model, alt, kcas)
+        assert -rc.sys.A[0, 2] / rc.x0_longitudinal[0] > 0.99, f"{model} should be clean"
