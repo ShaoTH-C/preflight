@@ -84,6 +84,7 @@ async function assemble(spec: CaseSpec): Promise<Rig> {
   for (const c of centre) cells += c;
   const solver = await GpuSolver.create(spec, BATCH);
   if (solver.hRefBody.length !== all.length) {
+    solver.destroy();
     throw new Error(`the solver divides ${solver.hRefBody.length} bodies and the spec asks`
       + ` for ${all.length}; the per-body forces would be attributed to the wrong body`);
   }
@@ -299,54 +300,56 @@ async function collectStats() {
   }
 }
 
-let looping = false;
+let loop: Promise<void> | null = null;
 
-async function frame() {
-  if (looping) return;
-  looping = true;
-  try {
-    while (running && rig) {
-      const mine = generation;
-      const active = rig;
-      const started = performance.now();
-      try {
-        const samples = await active.solver.run(BATCH);
-        if (mine !== generation) continue;
-        if (active.solver.steps === BATCH) await view.readStats();
-        if (mine !== generation) continue;
-        for (const s of samples) {
-          const [cd, cl] = active.solver.coefficients(s.fx, s.fy);
-          if (!Number.isFinite(cd) || !Number.isFinite(cl)) {
-            halt(`solve diverged at t = ${s.t.toFixed(3)}; ${active.solver.sorSweeps < SOR_DIVERGES_BELOW
-              ? `${active.solver.sorSweeps} pressure sweeps is below ${SOR_DIVERGES_BELOW}, which diverges on its own`
-              : 'no cause is measured here — more pressure sweeps or a finer grid is the usual fix'}`);
-            return;
-          }
-          const own = active.solver.bodyCoefficients(s.fxBody, s.fyBody);
-          series.push(s.t, cd, cl, own.map((c) => c[0]), own.map((c) => c[1]));
-        }
-        maxDiv = Math.max(maxDiv ?? 0, await active.solver.maxDivergence());
-        if (mine !== generation) continue;
-        paint();
-        if (active.solver.steps % (STATS_EVERY * BATCH) < BATCH) await collectStats();
-      } catch (e) {
-        halt(String(e instanceof Error ? e.message : e));
-        return;
-      }
+function frame(): Promise<void> {
+  if (!loop) loop = drive().finally(() => { loop = null; });
+  return loop;
+}
+
+async function drive() {
+  while (running && rig) {
+    const mine = generation;
+    const active = rig;
+    const started = performance.now();
+    try {
+      const samples = await active.solver.run(BATCH);
+      // continue and not return, this is the only loop
       if (mine !== generation) continue;
-
-      const rate = (BATCH / Math.max(1, performance.now() - started)) * 1000;
-      stepsPerSecond = stepsPerSecond === 0 ? rate : 0.8 * stepsPerSecond + 0.2 * rate;
-      refresh();
-
-      if (active.solver.errors.length > 0) {
-        halt(`WebGPU: ${active.solver.errors.join(' | ')}`);
-        return;
+      if (active.solver.steps === BATCH) await view.readStats();
+      if (mine !== generation) continue;
+      for (const s of samples) {
+        const [cd, cl] = active.solver.coefficients(s.fx, s.fy);
+        if (!Number.isFinite(cd) || !Number.isFinite(cl)) {
+          halt(`solve diverged at t = ${s.t.toFixed(3)}; ${active.solver.sorSweeps < SOR_DIVERGES_BELOW
+            ? `${active.solver.sorSweeps} pressure sweeps is below ${SOR_DIVERGES_BELOW}, which diverges on its own`
+            : 'no cause is measured here — more pressure sweeps or a finer grid is the usual fix'}`);
+          return;
+        }
+        const own = active.solver.bodyCoefficients(s.fxBody, s.fyBody);
+        series.push(s.t, cd, cl, own.map((c) => c[0]), own.map((c) => c[1]));
       }
-      await new Promise((r) => requestAnimationFrame(r));
+      maxDiv = Math.max(maxDiv ?? 0, await active.solver.maxDivergence());
+      if (mine !== generation) continue;
+      paint();
+      if (active.solver.steps % (STATS_EVERY * BATCH) < BATCH) await collectStats();
+    } catch (e) {
+      halt(String(e instanceof Error ? e.message : e));
+      return;
     }
-  } finally {
-    looping = false;
+    if (mine !== generation) continue;
+
+    const rate = (BATCH / Math.max(1, performance.now() - started)) * 1000;
+    stepsPerSecond = stepsPerSecond === 0 ? rate : 0.8 * stepsPerSecond + 0.2 * rate;
+    refresh();
+
+    if (active.solver.errors.length > 0) {
+      halt(`WebGPU: ${active.solver.errors.join(' | ')}`);
+      return;
+    }
+    // a hidden tab never gets another animation frame, so end here
+    if (!running || !rig) return;
+    await new Promise((r) => requestAnimationFrame(r));
   }
 }
 
@@ -361,18 +364,27 @@ async function rebuild() {
   leakMax = null;
   leakMean = null;
   stepsPerSecond = 0;
+  const previous = rig;
   rig = null;
   status();
+  // a running batch still maps the buffers destroy() frees
+  await loop;
+  if (mine !== generation) return;
 
   try {
     const spec = buildSpec(controls.settings);
     const next = await assemble(spec);
-    if (mine !== generation) return;
+    if (mine !== generation) {
+      next.solver.destroy();
+      return;
+    }
     rig = next;
     window.wakelabReady = true;
     next.solver.sorSweeps = controls.settings.sorSweeps;
 
+    // before destroy(), a dead device reads back zeros
     view.setSpec(spec, next.solver.handles(), next.chi);
+    previous?.solver.destroy();
     controls.setDerived([
       `grid  ${spec.domain.nx} x ${spec.domain.ny} = ${spec.domain.nx * spec.domain.ny} cells`,
       `h     ${cellSize(spec).toExponential(3)} d`,
@@ -389,6 +401,8 @@ async function rebuild() {
     refresh();
     if (running) void frame();
   } catch (e) {
+    view.clear();
+    previous?.solver.destroy();
     halt(String(e instanceof Error ? e.message : e));
   }
 }
