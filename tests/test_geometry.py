@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -118,6 +119,223 @@ def test_volume_fraction_is_bounded():
     chi = geometry.volume_fraction(body, x, y, h)
     assert chi.min() >= 0.0 and chi.max() <= 1.0
     assert chi.sum() * h**2 > 0.0
+
+
+def _scaled_distance(body, X, Y):
+    dx, dy = X - body.x, Y - body.y
+    a, b = 0.5 * body.d, 0.5 * body.aspect * body.d
+    f = (dx / a) ** 2 + (dy / b) ** 2 - 1.0
+    g = np.hypot(2 * dx / a**2, 2 * dy / b**2)
+    return np.where(g > 0.0, f / np.where(g > 0.0, g, 1.0), -b)
+
+
+@pytest.mark.parametrize("aspect,n,tol", [
+    (0.1, 32, 7.0e-3), (0.1, 64, 2.0e-3), (0.1, 128, 3.0e-4), (0.1, 256, 5.0e-5),
+    (0.2, 32, 4.0e-3), (0.2, 64, 2.0e-5), (0.2, 256, 5.0e-5),
+    (0.5, 32, 3.0e-3), (0.5, 128, 6.0e-4),
+    (1.0, 32, 1.0e-3), (1.0, 128, 1.0e-4),
+])
+def test_ellipse_area_converges(aspect, n, tol):
+    body = Body(kind="ellipse", x=1.0, y=1.0, d=1.0, aspect=aspect)
+    assert _area_error(body, n, np.pi / 4 * aspect) <= tol
+
+
+def _band(aspect, h, n_theta=1001, n_off=41):
+    a, b = 0.5, 0.5 * aspect
+    th = np.linspace(0.0, 2 * np.pi, n_theta)[:, None]
+    gx, gy = np.cos(th) / a, np.sin(th) / b
+    norm = np.hypot(gx, gy)
+    t = np.linspace(-0.5 * h, 0.5 * h, n_off)[None, :]
+    return ((a * np.cos(th) + gx / norm * t).ravel(),
+            (b * np.sin(th) + gy / norm * t).ravel())
+
+
+def test_the_exact_ellipse_beats_the_scaled_distance():
+    body = Body(kind="ellipse", x=0.0, y=0.0, d=1.0, aspect=0.1)
+    for h, want in ((1 / 16, 0.1029), (1 / 32, 0.0167)):
+        X, Y = _band(0.1, h)
+        phi = geometry.sdf(body, X, Y)
+        err = np.abs(_scaled_distance(body, X, Y) - phi)
+        assert err[np.abs(phi) <= 0.5 * h].max() == pytest.approx(want, rel=0.02)
+
+    x, y, h = _grid(32)
+    body = Body(kind="ellipse", x=1.0, y=1.0, d=1.0, aspect=0.1)
+    exact = np.pi / 4 * 0.1
+    X, Y = np.meshgrid(x, y, indexing="ij")
+    approx = np.clip(0.5 - _scaled_distance(body, X, Y) / h, 0.0, 1.0)
+    assert float(approx.sum() * h**2) / exact - 1.0 == pytest.approx(0.1125, abs=2e-3)
+    assert _area_error(body, 32, exact) == pytest.approx(0.0061, abs=5e-4)
+
+
+def _nearest_on_ellipse(px, py, a, b, n=2001, rounds=4):
+    th = np.linspace(0.0, 2 * np.pi, n)
+    for _ in range(rounds):
+        d = np.hypot(a * np.cos(th) - px, b * np.sin(th) - py)
+        i = int(d.argmin())
+        th = np.linspace(th[max(i - 1, 0)], th[min(i + 1, n - 1)], n)
+    return float(d.min())
+
+
+@pytest.mark.parametrize("aspect", [0.1, 0.3, 0.7, 1.3])
+def test_the_ellipse_distance_is_the_distance(aspect):
+    a, b = 0.5, 0.5 * aspect
+    rng = np.random.default_rng(3)
+    pts = np.vstack([rng.uniform(-1.2, 1.2, size=(60, 2)),
+                     [[0, 0], [0.2, 0], [0.49, 0], [0.6, 0], [0, b / 2], [0.5, 0],
+                      [0, b], [(a * a - b * b) / a, 0]]])
+    body = Body(kind="ellipse", x=0.0, y=0.0, d=1.0, aspect=aspect)
+    got = np.abs(geometry.sdf(body, pts[:, 0], pts[:, 1]))
+    want = np.array([_nearest_on_ellipse(px, py, a, b) for px, py in pts])
+    assert np.abs(got - want).max() < 1e-15
+
+
+@pytest.mark.parametrize("aspect", [0.01, 0.1, 0.5, 2.0])
+def test_twelve_newton_steps_is_where_the_solve_stops_moving(aspect):
+    ax = np.concatenate([np.linspace(-1.5, 1.5, 201),
+                         np.linspace(-30.0, 30.0, 81)])
+    X, Y = np.meshgrid(ax, ax, indexing="ij")
+    saved = geometry._ELLIPSE_STEPS
+
+    def solve(steps):
+        geometry._ELLIPSE_STEPS = steps
+        try:
+            return geometry._ellipse_sdf(X, Y, 0.5, 0.5 * aspect)
+        finally:
+            geometry._ELLIPSE_STEPS = saved
+
+    ref = solve(40)
+    at12 = np.abs(solve(12) - ref).max()
+    assert at12 < 1e-14
+    assert np.abs(solve(4) - ref).max() > 1e-4
+    if aspect <= 0.1:
+        assert np.abs(solve(6) - ref).max() > 1e-6
+        assert np.abs(solve(8) - ref).max() > 100 * at12
+
+
+@pytest.mark.parametrize("angle", [0.0, 23.0, 90.0])
+def test_the_two_kinds_reduce_to_the_ones_they_generalise(angle):
+    x, y, h = _grid(96)
+
+    def chi(kind, aspect):
+        return geometry.volume_fraction(
+            Body(kind=kind, x=1.0, y=1.0, d=0.6, angle_deg=angle, aspect=aspect),
+            x, y, h)
+
+    assert np.array_equal(chi("ellipse", 1.0), chi("circle", 1.0))
+    assert np.array_equal(chi("rect", 1.0), chi("square", 1.0))
+
+
+@pytest.mark.parametrize("aspect,n,tol", [
+    (0.15, 32, 3.0e-3), (0.15, 128, 1.0e-3), (0.5, 32, 6.0e-3),
+    (1.0, 32, 5.0e-3), (2.0, 128, 5.0e-4),
+])
+def test_rect_area_converges(aspect, n, tol):
+    body = Body(kind="rect", x=1.0, y=1.0, d=0.8, aspect=aspect)
+    assert _area_error(body, n, aspect * 0.64) <= tol
+
+
+def test_supersampling_would_quantise_the_rect_the_way_it_did_the_square():
+    body = Body(kind="rect", x=1.0, y=1.0, d=0.8, aspect=0.15)
+    exact = 0.15 * 0.64
+
+    def supersampled(n, k=4):
+        x, y, h = _grid(n)
+        off = (np.arange(k) + 0.5) / k * h - 0.5 * h
+        total = np.zeros((n, n))
+        for ox in off:
+            for oy in off:
+                X, Y = np.meshgrid(x + ox, y + oy, indexing="ij")
+                total += geometry.sdf(body, X, Y) < 0.0
+        return float(total.sum() * h**2 / (k * k)) / exact - 1.0
+
+    assert supersampled(32) == pytest.approx(+0.058, abs=5e-3)
+    assert supersampled(128) == pytest.approx(-0.027, abs=5e-3)
+    assert _area_error(body, 32, exact) < 3.0e-3
+    assert _area_error(body, 128, exact) < 1.0e-3
+
+
+@pytest.mark.parametrize("aspect,angle", [(0.4, 17.0), (0.15, 0.0), (2.0, 33.0)])
+def test_rect_and_polygon_agree(aspect, angle):
+    x, y, h = _grid(96)
+    hy = 0.5 * aspect
+    rect = Body(kind="rect", x=1.0, y=1.0, d=0.6, angle_deg=angle, aspect=aspect)
+    poly = Body(kind="polygon", x=1.0, y=1.0, d=0.6, angle_deg=angle,
+                points=[[-0.5, -hy], [0.5, -hy], [0.5, hy], [-0.5, hy]])
+    a = geometry.volume_fraction(rect, x, y, h)
+    b = geometry.volume_fraction(poly, x, y, h)
+    assert np.abs(a - b).max() < 1e-15
+
+
+@pytest.mark.parametrize("kind", ["ellipse", "rect"])
+def test_frontal_height_is_the_support_function(kind):
+    worst = 0.0
+    for aspect in (0.1, 0.2, 0.5, 1.0, 2.0):
+        for angle in np.linspace(0.0, 180.0, 37):
+            body = Body(kind=kind, x=0, y=0, d=1.0, aspect=aspect,
+                        angle_deg=float(angle))
+            poly = geometry.contour(body)
+            _, wy = geometry._rotate(poly[:, 0], poly[:, 1], -angle)
+            worst = max(worst, abs(float(np.ptp(wy)) - geometry.frontal_height(body)))
+    assert worst < (5.0e-4 if kind == "ellipse" else 1e-15)
+
+
+def test_frontal_height_turns_the_body_the_right_way_round():
+    for kind in ("ellipse", "rect"):
+        flat = Body(kind=kind, x=0, y=0, d=2.0, aspect=0.15)
+        assert geometry.frontal_height(flat) == pytest.approx(0.3, rel=1e-12)
+        edge = Body(kind=kind, x=0, y=0, d=2.0, aspect=0.15, angle_deg=90.0)
+        assert geometry.frontal_height(edge) == pytest.approx(2.0, rel=1e-12)
+        assert geometry.reference_length(flat) == geometry.frontal_height(flat)
+
+    at45 = Body(kind="rect", x=0, y=0, d=1.0, aspect=1.0, angle_deg=45.0)
+    assert geometry.frontal_height(at45) == pytest.approx(np.sqrt(2.0), rel=1e-12)
+
+
+@pytest.mark.parametrize("aspect", [0.15, 0.5, 1.0, 2.0])
+def test_nominal_area_of_the_new_kinds(aspect):
+    d = 0.8
+    ell = Body(kind="ellipse", x=1.0, y=1.0, d=d, aspect=aspect)
+    rect = Body(kind="rect", x=1.0, y=1.0, d=d, aspect=aspect)
+    assert geometry.nominal_area(ell) == pytest.approx(np.pi / 4 * aspect * d**2, rel=1e-15)
+    assert geometry.nominal_area(rect) == pytest.approx(aspect * d**2, rel=1e-15)
+    x, y, h = _grid(256)
+    for body in (ell, rect):
+        got = geometry.volume_fraction(body, x, y, h).sum() * h**2
+        assert abs(got - geometry.nominal_area(body)) < 2e-3 * geometry.nominal_area(body)
+
+
+@pytest.mark.parametrize("kind,kw", [
+    ("circle", {}), ("square", {}), ("naca", {"naca": "2412"}),
+    ("polygon", {"points": [[-0.5, -0.2], [0.5, -0.3], [0.4, 0.25]]}),
+])
+def test_aspect_is_ignored_by_the_kinds_that_carry_their_own_width(kind, kw):
+    x, y, h = _grid(96)
+    one = Body(kind=kind, x=1.0, y=1.0, d=0.7, angle_deg=11.0, aspect=1.0, **kw)
+    other = Body(kind=kind, x=1.0, y=1.0, d=0.7, angle_deg=11.0, aspect=0.37, **kw)
+    assert np.array_equal(geometry.volume_fraction(one, x, y, h),
+                          geometry.volume_fraction(other, x, y, h))
+    assert geometry.nominal_area(one) == geometry.nominal_area(other)
+    assert geometry.frontal_height(one) == geometry.frontal_height(other)
+
+
+@pytest.mark.parametrize("kind", ["ellipse", "rect"])
+@pytest.mark.parametrize("aspect", [0.0, -0.2, float("nan")])
+def test_a_body_with_no_width_is_an_error(kind, aspect):
+    body = Body(kind=kind, x=1.0, y=1.0, d=1.0, aspect=aspect)
+    with pytest.raises(ValueError, match="aspect"):
+        geometry.volume_fraction(body, *_grid(16))
+    with pytest.raises(ValueError, match="aspect"):
+        geometry.nominal_area(body)
+    with pytest.raises(ValueError, match="aspect"):
+        geometry.frontal_height(body)
+
+
+@pytest.mark.parametrize("kind", ["ellipse", "rect"])
+def test_the_outline_reports_how_narrow_the_body_is(kind):
+    body = Body(kind=kind, x=1.0, y=1.0, d=2.0, aspect=0.15)
+    poly = geometry.contour(body)
+    assert np.ptp(poly[:, 0]) == pytest.approx(1.0, rel=1e-15)
+    assert np.ptp(poly[:, 1]) == pytest.approx(0.15, rel=1e-15)
 
 
 # NASA TM-4741 p.8
@@ -425,10 +643,25 @@ NACA5_CODES = ["23012", "23015", "21012", "22012", "24012", "25012",
                "22112", "23112", "24112", "25112"]
 DESIGNATIONS = ["naca0021", "NACA 23012", " naca-2412 ", "0012", "26012", "n0012", ""]
 
+XCHECK_BODIES = (
+    [Body(kind=k, x=1.0, y=1.0, d=1.0, aspect=a, angle_deg=ang)
+     for k in ("ellipse", "rect")
+     for a in (0.12, 0.2, 0.5, 1.0, 2.0)
+     for ang in (0.0, 33.0, 90.0)]
+    + [Body(kind="circle", x=1.0, y=1.0, d=1.0),
+       Body(kind="square", x=1.0, y=1.0, d=1.0, angle_deg=17.0),
+       Body(kind="naca", x=1.0, y=1.0, d=1.0, naca="2412", angle_deg=8.0),
+       Body(kind="polygon", x=1.0, y=1.0, d=1.0, angle_deg=-12.0,
+            points=[[-0.5, -0.2], [0.5, -0.3], [0.4, 0.25]])]
+)
+
+XCHECK_AXIS = [1.0 + k * 0.06 for k in range(-12, 13)]
+
 XCHECK = """
 import {{ readFileSync }} from 'node:fs';
 import {{
-  looksLikeCoordinates, naca4, naca5, parseAirfoil, parseDesignation, sectionPoints,
+  contour, frontalHeight, looksLikeCoordinates, naca4, naca5, nominalArea, parseAirfoil,
+  parseDesignation, referenceLength, sdf, sectionPoints, volumeFraction,
 }} from {mod};
 
 const job = JSON.parse(readFileSync(0, 'utf8'));
@@ -449,12 +682,27 @@ const sections = job.sections.map((s) => {{
     return {{ routed: looksLikeCoordinates(s), error: e.message }};
   }}
 }});
+const {{ bodies, axis, h }} = job.shapes;
+const shapes = bodies.map((b) => {{
+  const poly = contour(b);
+  const phi = [];
+  for (const x of axis) for (const y of axis) phi.push(sdf(b, x, y, poly));
+  return {{
+    frontal: frontalHeight(b),
+    ref: referenceLength(b),
+    area: nominalArea(b),
+    contour: poly,
+    sdf: phi,
+    chi: Array.from(volumeFraction(b, axis, axis, h)),
+  }};
+}});
 process.stdout.write(JSON.stringify({{
   naca4: job.naca4.map((c) => naca4(c, job.n)),
   naca5: job.naca5.map((c) => naca5(c, job.n)),
   parsed,
   designations: job.designations.map((s) => parseDesignation(s)),
   sections,
+  shapes,
 }}));
 """
 
@@ -492,6 +740,11 @@ def web(tmp_path_factory):
                                      "      31.       31.",
                                      *NACA23012_LEDNICER.strip().splitlines()[2:-1]]),
         },
+        "shapes": {
+            "bodies": [asdict(b) for b in XCHECK_BODIES],
+            "axis": XCHECK_AXIS,
+            "h": 0.06,
+        },
     }
     out = subprocess.run([node, str(driver)], input=json.dumps(job),
                          capture_output=True, text=True, encoding="utf-8")
@@ -521,6 +774,44 @@ def test_the_two_parsers_agree(web):
         assert mine.name == theirs["name"], key
         assert list(mine.fixes) == theirs["fixes"], key
         assert np.abs(mine.points - np.asarray(theirs["points"])).max() < 1e-15, key
+
+
+def _shapes(web):
+    got, job = web
+    for spec, theirs in zip(job["shapes"]["bodies"], got["shapes"]):
+        yield (Body(**spec), theirs,
+               f"{spec['kind']} aspect {spec['aspect']} at {spec['angle_deg']} deg")
+
+
+def test_the_two_sdfs_agree(web):
+    _, job = web
+    axis = np.asarray(job["shapes"]["axis"])
+    X, Y = np.meshgrid(axis, axis, indexing="ij")
+    for body, theirs, label in _shapes(web):
+        mine = geometry.sdf(body, X, Y)
+        got = np.asarray(theirs["sdf"]).reshape(mine.shape)
+        assert np.abs(mine - got).max() < 5e-16, label
+
+
+def test_the_two_volume_fractions_agree(web):
+    _, job = web
+    axis = np.asarray(job["shapes"]["axis"])
+    for body, theirs, label in _shapes(web):
+        mine = geometry.volume_fraction(body, axis, axis, job["shapes"]["h"])
+        assert np.abs(mine.ravel() - np.asarray(theirs["chi"])).max() < 1e-7, label
+
+
+def test_the_two_sides_measure_the_body_the_same_way(web):
+    for body, theirs, label in _shapes(web):
+        for fn, key in ((geometry.frontal_height, "frontal"),
+                        (geometry.reference_length, "ref"),
+                        (geometry.nominal_area, "area")):
+            assert fn(body) == pytest.approx(theirs[key], abs=5e-16), f"{key}, {label}"
+        mine = geometry.contour(body)
+        if mine is None:
+            assert theirs["contour"] is None, label
+        else:
+            assert np.abs(mine - np.asarray(theirs["contour"])).max() < 5e-16, label
 
 
 def test_the_two_designation_parsers_agree(web):

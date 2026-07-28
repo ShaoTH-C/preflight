@@ -104,6 +104,43 @@ def naca5(code: str, n: int = 200) -> np.ndarray:
     return _surfaces(x, yt, yc * (k1 / 6), dyc * (k1 / 6))
 
 
+def _aspect(body: Body) -> float:
+    if not body.aspect > 0.0:  # also catches NaN
+        raise ValueError(f"{body.kind} needs aspect > 0, got {body.aspect}")
+    return body.aspect
+
+
+# Newton steps, enough for aspects 0.01 to 2
+_ELLIPSE_STEPS = 12
+
+
+def _ellipse_sdf(dx, dy, a: float, b: float):
+    u, v = np.abs(dx), np.abs(dy)
+    if a < b:
+        u, v, a, b = v, u, b, a
+    r0 = (a / b) ** 2
+    k = r0 - 1.0
+    n0 = r0 * u / a
+    # v == 0 is handled below, the 1 only avoids 0/0
+    z1 = np.where(v > 0.0, v / b, 1.0)
+
+    w = np.maximum(z1, n0 - k)
+    for _ in range(_ELLIPSE_STEPS):
+        p = w + k
+        cu, cv = n0 / p, z1 / w
+        g = cu * cu + cv * cv - 1.0
+        w = w + g / (2.0 * (cu * cu / p + cv * cv / w))
+    dist = np.hypot(r0 * u / (w + k) - u, v / w - v)
+
+    # inside the evolute the nearest point is off the major axis
+    span = a * a - b * b
+    xde = np.clip(a * u / span, 0.0, 1.0)
+    off = np.hypot(a * xde - u, b * np.sqrt(1.0 - xde * xde))
+    dist = np.where(v > 0.0, dist, np.where(a * u < span, off, np.abs(u - a)))
+
+    return np.where((u / a) ** 2 + (v / b) ** 2 < 1.0, -dist, dist)
+
+
 def _polygon_sdf(px, py, poly):
     # polygon distance by Inigo Quilez, https://iquilezles.org/articles/distfunctions2d/
     vx, vy = poly[:, 0], poly[:, 1]
@@ -128,6 +165,10 @@ def _polygon_sdf(px, py, poly):
     return sign * np.sqrt(d2)
 
 
+# multiple of 4, so both axes get their extremes
+_ELLIPSE_POINTS = 128
+
+
 def contour(body: Body) -> np.ndarray | None:
     if body.kind == "naca":
         code = body.naca or "0012"
@@ -137,6 +178,12 @@ def contour(body: Body) -> np.ndarray | None:
         if not body.points:
             raise ValueError("polygon body needs points")
         return np.asarray(body.points, dtype=float)
+    if body.kind == "rect":
+        hy = 0.5 * _aspect(body)
+        return np.array([[-0.5, -hy], [0.5, -hy], [0.5, hy], [-0.5, hy]])
+    if body.kind == "ellipse":
+        th = 2.0 * np.pi * np.arange(_ELLIPSE_POINTS) / _ELLIPSE_POINTS
+        return np.stack([0.5 * np.cos(th), 0.5 * _aspect(body) * np.sin(th)], axis=1)
     return None
 
 
@@ -147,8 +194,13 @@ def sdf(body: Body, X, Y):
 
     if body.kind == "circle":
         phi = np.hypot(dx, dy) - 0.5
-    elif body.kind == "square":
-        qx, qy = np.abs(dx) - 0.5, np.abs(dy) - 0.5
+    elif body.kind == "ellipse":
+        b = 0.5 * _aspect(body)
+        # aspect 1 is a circle, the solve divides by a^2 - b^2
+        phi = np.hypot(dx, dy) - 0.5 if b == 0.5 else _ellipse_sdf(dx, dy, 0.5, b)
+    elif body.kind in ("square", "rect"):
+        hy = 0.5 * _aspect(body) if body.kind == "rect" else 0.5
+        qx, qy = np.abs(dx) - 0.5, np.abs(dy) - hy
         outside = np.hypot(np.maximum(qx, 0.0), np.maximum(qy, 0.0))
         inside = np.minimum(np.maximum(qx, qy), 0.0)
         phi = outside + inside
@@ -173,6 +225,10 @@ def nominal_area(body: Body) -> float:
         return float(np.pi * (body.d / 2) ** 2)
     if body.kind == "square":
         return float(body.d**2)
+    if body.kind == "ellipse":
+        return float(np.pi / 4 * _aspect(body) * body.d**2)
+    if body.kind == "rect":
+        return float(_aspect(body) * body.d**2)
     poly = contour(body)
     x, y = poly[:, 0], poly[:, 1]
     shoelace = abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2
@@ -186,9 +242,13 @@ def reference_length(body: Body) -> float:
 def frontal_height(body: Body) -> float:
     if body.kind == "circle":
         return body.d
+    a = np.deg2rad(body.angle_deg)
     if body.kind == "square":
-        a = np.deg2rad(body.angle_deg)
         return body.d * (abs(np.cos(a)) + abs(np.sin(a)))
+    if body.kind == "rect":
+        return body.d * (abs(np.sin(a)) + _aspect(body) * abs(np.cos(a)))
+    if body.kind == "ellipse":
+        return body.d * float(np.hypot(np.sin(a), _aspect(body) * np.cos(a)))
     poly = contour(body)
     _, wy = _rotate(poly[:, 0], poly[:, 1], -body.angle_deg)
     return float(wy.max() - wy.min()) * body.d

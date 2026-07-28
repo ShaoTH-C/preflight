@@ -110,6 +110,13 @@ export function naca5(code: string, n = 200): number[][] {
   return surfaces(x, yt, yc, dyc);
 }
 
+function aspectOf(body: Body): number {
+  if (!(body.aspect > 0)) throw new Error(`${body.kind} needs aspect > 0, got ${body.aspect}`);
+  return body.aspect;
+}
+
+const ELLIPSE_POINTS = 128;
+
 export function contour(body: Body): number[][] | null {
   if (body.kind === 'naca') {
     const code = body.naca ?? '0012';
@@ -120,7 +127,54 @@ export function contour(body: Body): number[][] | null {
     if (!body.points?.length) throw new Error('polygon body needs points');
     return body.points;
   }
+  if (body.kind === 'rect') {
+    const hy = 0.5 * aspectOf(body);
+    return [[-0.5, -hy], [0.5, -hy], [0.5, hy], [-0.5, hy]];
+  }
+  if (body.kind === 'ellipse') {
+    const hy = 0.5 * aspectOf(body);
+    const out: number[][] = [];
+    for (let k = 0; k < ELLIPSE_POINTS; k++) {
+      const th = (2.0 * Math.PI * k) / ELLIPSE_POINTS;
+      out.push([0.5 * Math.cos(th), hy * Math.sin(th)]);
+    }
+    return out;
+  }
   return null;
+}
+
+const ELLIPSE_STEPS = 12;
+
+function ellipseSdf(dx: number, dy: number, a: number, b: number): number {
+  let u = Math.abs(dx);
+  let v = Math.abs(dy);
+  if (a < b) {
+    [u, v, a, b] = [v, u, b, a];
+  }
+  const r0 = (a / b) ** 2;
+  const k = r0 - 1;
+  const n0 = (r0 * u) / a;
+  const span = a * a - b * b;
+
+  let dist: number;
+  if (v === 0) {
+    const xde = Math.min(1, Math.max(0, (a * u) / span));
+    dist = a * u < span
+      ? Math.hypot(a * xde - u, b * Math.sqrt(1 - xde * xde))
+      : Math.abs(u - a);
+  } else {
+    const z1 = v / b;
+    let w = Math.max(z1, n0 - k);
+    for (let i = 0; i < ELLIPSE_STEPS; i++) {
+      const p = w + k;
+      const cu = n0 / p;
+      const cv = z1 / w;
+      const g = cu * cu + cv * cv - 1;
+      w += g / (2 * ((cu * cu) / p + (cv * cv) / w));
+    }
+    dist = Math.hypot((r0 * u) / (w + k) - u, v / w - v);
+  }
+  return (u / a) ** 2 + (v / b) ** 2 < 1 ? -dist : dist;
 }
 
 // polygon distance by Inigo Quilez, https://iquilezles.org/articles/distfunctions2d/
@@ -153,9 +207,15 @@ export function sdf(body: Body, x: number, y: number, poly?: number[][] | null):
   const dy = ry / body.d;
 
   if (body.kind === 'circle') return (Math.hypot(dx, dy) - 0.5) * body.d;
-  if (body.kind === 'square') {
+  if (body.kind === 'ellipse') {
+    const b = 0.5 * aspectOf(body);
+    if (b === 0.5) return (Math.hypot(dx, dy) - 0.5) * body.d;
+    return ellipseSdf(dx, dy, 0.5, b) * body.d;
+  }
+  if (body.kind === 'square' || body.kind === 'rect') {
+    const hy = body.kind === 'rect' ? 0.5 * aspectOf(body) : 0.5;
     const qx = Math.abs(dx) - 0.5;
-    const qy = Math.abs(dy) - 0.5;
+    const qy = Math.abs(dy) - hy;
     const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0));
     const inside = Math.min(Math.max(qx, qy), 0);
     return (outside + inside) * body.d;
@@ -185,6 +245,8 @@ export function volumeFraction(
 export function nominalArea(body: Body): number {
   if (body.kind === 'circle') return Math.PI * (body.d / 2) ** 2;
   if (body.kind === 'square') return body.d * body.d;
+  if (body.kind === 'ellipse') return (Math.PI / 4) * aspectOf(body) * body.d * body.d;
+  if (body.kind === 'rect') return aspectOf(body) * body.d * body.d;
   const poly = contour(body)!;
   let s = 0;
   for (let i = 0; i < poly.length; i++) {
@@ -200,9 +262,15 @@ export function referenceLength(body: Body): number {
 
 export function frontalHeight(body: Body): number {
   if (body.kind === 'circle') return body.d;
+  const a = (body.angle_deg * Math.PI) / 180;
   if (body.kind === 'square') {
-    const a = (body.angle_deg * Math.PI) / 180;
     return body.d * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a)));
+  }
+  if (body.kind === 'rect') {
+    return body.d * (Math.abs(Math.sin(a)) + aspectOf(body) * Math.abs(Math.cos(a)));
+  }
+  if (body.kind === 'ellipse') {
+    return body.d * Math.hypot(Math.sin(a), aspectOf(body) * Math.cos(a));
   }
   const poly = contour(body)!;
   let lo = Infinity;
