@@ -41,6 +41,10 @@ export function naca4(code: string, n = 200): number[][] {
   const m = Number(code[0]) / 100;
   const p = Number(code[1]) / 10;
   const t = Number(code.slice(2)) / 100;
+  if (t === 0) {
+    throw new Error(`NACA ${code} has no thickness: the two surfaces coincide `
+      + 'and the outline encloses nothing');
+  }
 
   const x = stations(n);
   const yt = thickness(x, t);
@@ -83,6 +87,10 @@ export function naca5(code: string, n = 200): number[][] {
   }
   const [p, r, k1] = line;
   const t = Number(code.slice(3)) / 100;
+  if (t === 0) {
+    throw new Error(`NACA ${code} has no thickness: the two surfaces coincide `
+      + 'and the outline encloses nothing');
+  }
 
   const x = stations(n);
   const yt = thickness(x, t);
@@ -117,16 +125,28 @@ function aspectOf(body: Body): number {
 
 const ELLIPSE_POINTS = 128;
 
+function checkedPolygon(points: number[][] | null | undefined): number[][] {
+  if (!points?.length) throw new Error('polygon body needs points');
+  if (points.length < 3) throw new Error(`a polygon needs 3 points, got ${points.length}`);
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (p?.length !== 2) {
+      throw new Error(`polygon points must be pairs, point ${i} has ${p?.length}`);
+    }
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
+      throw new Error(`polygon point ${i} is not finite: (${p[0]}, ${p[1]})`);
+    }
+  }
+  return points;
+}
+
 export function contour(body: Body): number[][] | null {
   if (body.kind === 'naca') {
     const code = body.naca ?? '0012';
     const gen = code.length === 5 ? naca5 : naca4;
     return gen(code).map(([x, y]) => [x - 0.5, y]);
   }
-  if (body.kind === 'polygon') {
-    if (!body.points?.length) throw new Error('polygon body needs points');
-    return body.points;
-  }
+  if (body.kind === 'polygon') return checkedPolygon(body.points);
   if (body.kind === 'rect') {
     const hy = 0.5 * aspectOf(body);
     return [[-0.5, -hy], [0.5, -hy], [0.5, hy], [-0.5, hy]];

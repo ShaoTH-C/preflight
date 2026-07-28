@@ -338,6 +338,139 @@ def test_the_outline_reports_how_narrow_the_body_is(kind):
     assert np.ptp(poly[:, 1]) == pytest.approx(0.15, rel=1e-15)
 
 
+def _crossings(poly):
+    p = np.asarray(poly, dtype=float)
+    if np.hypot(*(p[0] - p[-1])) < 1e-12:
+        p = p[:-1]
+    n = len(p)
+    a, b = p, np.roll(p, -1, axis=0)
+    i, j = np.triu_indices(n, k=2)
+    keep = ~((i == 0) & (j == n - 1))
+    i, j = i[keep], j[keep]
+
+    def side(o, e, q):
+        return (e[:, 0] - o[:, 0]) * (q[:, 1] - o[:, 1]) \
+            - (e[:, 1] - o[:, 1]) * (q[:, 0] - o[:, 0])
+
+    d1, d2 = side(a[j], b[j], a[i]), side(a[j], b[j], b[i])
+    d3, d4 = side(a[i], b[i], a[j]), side(a[i], b[i], b[j])
+    return int((((d1 > 0) != (d2 > 0)) & ((d3 > 0) != (d4 > 0))).sum())
+
+
+def test_the_crossing_detector_detects_crossings():
+    assert _crossings([[-1, -1], [1, 1], [1, -1], [-1, 1]]) == 1
+    assert _crossings([[np.cos(t), np.sin(t)]
+                       for t in np.arange(5) * 4 * np.pi / 5]) == 5
+    assert _crossings([[-1, -1], [1, -1], [1, 1], [-1, 1]]) == 0
+    assert _crossings(geometry.naca4("2412")) == 0
+
+    punched = geometry.naca4("0020", 60).copy()
+    punched[70:80, 1] *= -3.0
+    assert _crossings(punched) == 2
+
+
+@pytest.mark.parametrize("code", ["9999", "4499", "0099", "9199", "5599"])
+def test_a_preposterous_section_is_still_a_simple_curve(code):
+    assert _crossings(geometry.naca4(code)) == 0
+
+    centred = geometry.naca4(code, 60) - np.array([0.5, 0.0])
+    shoelace = abs(np.dot(centred[:, 0], np.roll(centred[:, 1], -1))
+                   - np.dot(centred[:, 1], np.roll(centred[:, 0], -1))) / 2
+    n, h = 200, 2.0 / 200
+    ax = (np.arange(n) + 0.5) * h - 1.0
+    X, Y = np.meshgrid(ax, ax, indexing="ij")
+    raster = (geometry._polygon_sdf(X.ravel(), Y.ravel(), centred) < 0).sum() * h**2
+    assert raster == pytest.approx(shoelace, rel=5e-3)
+
+
+def test_the_thickest_section_still_does_not_fold_at_finer_stations():
+    assert _crossings(geometry.naca4("9999", 400)) == 0
+
+
+def test_the_four_digit_space_holds_no_self_intersection():
+    for m in range(0, 10, 3):
+        for p in range(0, 10, 3):
+            for t in range(5, 100, 7):
+                code = f"{m}{p}{t:02d}"
+                assert _crossings(geometry.naca4(code, 60)) == 0, code
+    for key in ("230", "251", "221"):
+        for t in (12, 40, 80, 99):
+            assert _crossings(geometry.naca5(f"{key}{t:02d}", 60)) == 0, key
+
+
+@pytest.mark.parametrize("code", ["0000", "2400", "9900"])
+def test_a_section_with_no_thickness_is_refused(code):
+    with pytest.raises(ValueError, match="no thickness"):
+        geometry.naca4(code)
+    assert geometry.parse_designation(code) is None
+
+
+def test_a_five_digit_section_with_no_thickness_is_refused():
+    with pytest.raises(ValueError, match="no thickness"):
+        geometry.naca5("23000")
+
+
+# JSON has no NaN, so the tokens travel as strings
+BROKEN_POLYGONS = {
+    "nan": [[-0.5, 0.0], [0.5, 0.0], [0.0, "nan"]],
+    "inf": [[-0.5, 0.0], [0.5, 0.0], [0.0, "Infinity"]],
+    "-inf": [[-0.5, "-Infinity"], [0.5, 0.0], [0.0, 0.3]],
+    "two points": [[-0.5, 0.0], [0.5, 0.0]],
+    "triples": [[-0.5, 0.0, 1.0], [0.5, 0.0, 1.0], [0.0, 0.3, 1.0]],
+    "empty": [],
+}
+
+
+def _decode(points):
+    return [[float(v) for v in p] for p in points]
+
+
+@pytest.mark.parametrize("why", sorted(BROKEN_POLYGONS))
+def test_a_polygon_that_is_not_a_polygon_is_refused(why):
+    body = Body(kind="polygon", x=1.0, y=1.0, d=1.0,
+                points=_decode(BROKEN_POLYGONS[why]))
+    x, y, h = _grid(16)
+    for call in (lambda: geometry.volume_fraction(body, x, y, h),
+                 lambda: geometry.nominal_area(body),
+                 lambda: geometry.frontal_height(body),
+                 lambda: geometry.contour(body)):
+        with pytest.raises(ValueError):
+            call()
+
+
+def test_a_body_that_survives_the_check_never_yields_a_nan_fraction():
+    x, y, h = _grid(48)
+    for body in (Body(kind="polygon", x=1.0, y=1.0, d=0.6,
+                      points=[[-0.5, -0.2], [0.5, -0.3], [0.4, 0.25]]),
+                 Body(kind="naca", x=1.0, y=1.0, d=0.6, naca="9999"),
+                 Body(kind="ellipse", x=1.0, y=1.0, d=0.6, aspect=0.05),
+                 Body(kind="rect", x=1.0, y=1.0, d=0.6, aspect=0.05)):
+        chi = geometry.volume_fraction(body, x, y, h)
+        assert np.isfinite(chi).all(), body.kind
+        assert np.isfinite(geometry.nominal_area(body))
+        assert np.isfinite(geometry.frontal_height(body))
+
+
+NOT_A_NUMBER = ["nan", "NaN", "-nan", "inf", "-inf", "Infinity", "1e999", "0x1p3",
+                "1_0", "1,5", "--1"]
+
+
+@pytest.mark.parametrize("token", NOT_A_NUMBER)
+def test_the_parser_refuses_every_spelling_of_not_a_number(token):
+    head, rows = _rows(NACA0021_SELIG)
+    text = "\n".join([head, *rows[:10], f"  0.5  {token}", *rows[10:]])
+    with pytest.raises(ValueError, match="not a coordinate pair"):
+        geometry.parse_airfoil(text)
+
+
+def test_a_coordinate_that_merely_underflows_is_a_number():
+    head, rows = _rows(NACA0021_SELIG)
+    text = "\n".join([head, *rows[:10], "  0.5  1e-999", *rows[10:]])
+    got = geometry.parse_airfoil(text)
+    assert np.isfinite(got.points).all()
+    assert (got.points[:, 1] == 0.0).any()
+
+
 # NASA TM-4741 p.8
 PUBLISHED_K2_OVER_K1 = {"221": 0.000764, "231": 0.00677, "241": 0.0303, "251": 0.1355}
 
@@ -682,6 +815,25 @@ const sections = job.sections.map((s) => {{
     return {{ routed: looksLikeCoordinates(s), error: e.message }};
   }}
 }});
+const num = (v) => (typeof v === 'string' ? Number(v) : v);
+const refused = (fn) => {{
+  try {{
+    fn();
+    return null;
+  }} catch (e) {{
+    return e.message;
+  }}
+}};
+const refusals = {{
+  polygons: Object.entries(job.refuse.polygons).map(([why, points]) => [why, refused(
+    () => contour({{ kind: 'polygon', x: 1, y: 1, d: 1, angle_deg: 0, aspect: 1,
+                    points: points.map((p) => p.map(num)) }}))]),
+  codes: job.refuse.codes.map((c) => refused(
+    () => (c.length === 5 ? naca5 : naca4)(c))),
+  aspects: job.refuse.aspects.map(([kind, a]) => refused(
+    () => nominalArea({{ kind, x: 1, y: 1, d: 1, angle_deg: 0, aspect: num(a) }}))),
+}};
+
 const {{ bodies, axis, h }} = job.shapes;
 const shapes = bodies.map((b) => {{
   const poly = contour(b);
@@ -703,6 +855,7 @@ process.stdout.write(JSON.stringify({{
   designations: job.designations.map((s) => parseDesignation(s)),
   sections,
   shapes,
+  refusals,
 }}));
 """
 
@@ -734,7 +887,10 @@ def web(tmp_path_factory):
             "lednicer": NACA23012_LEDNICER,
             "reversed": "\n".join([head, *reversed(rows)]),
             "crlf": "\r\n".join(["", head, *rows, ""]),
-            "nan": "\n".join([head, *rows[:10], "  0.5  nan", *rows[10:]]),
+            **{f"not a number {tok}": "\n".join([head, *rows[:10],
+                                                 f"  0.5  {tok}", *rows[10:]])
+               for tok in NOT_A_NUMBER},
+            "underflow": "\n".join([head, *rows[:10], "  0.5  1e-999", *rows[10:]]),
             "short": "\n".join([head, *rows[:19]]),
             "miscounted": "\n".join([NACA23012_LEDNICER.splitlines()[0],
                                      "      31.       31.",
@@ -744,6 +900,12 @@ def web(tmp_path_factory):
             "bodies": [asdict(b) for b in XCHECK_BODIES],
             "axis": XCHECK_AXIS,
             "h": 0.06,
+        },
+        "refuse": {
+            "polygons": BROKEN_POLYGONS,
+            "codes": ["0000", "2400", "9900", "23000", "22100"],
+            "aspects": [["ellipse", 0.0], ["ellipse", -0.3], ["ellipse", "nan"],
+                        ["rect", 0.0], ["rect", -0.3], ["rect", "nan"]],
         },
     }
     out = subprocess.run([node, str(driver)], input=json.dumps(job),
@@ -812,6 +974,29 @@ def test_the_two_sides_measure_the_body_the_same_way(web):
             assert theirs["contour"] is None, label
         else:
             assert np.abs(mine - np.asarray(theirs["contour"])).max() < 5e-16, label
+
+
+def test_the_two_sides_refuse_the_same_bodies(web):
+    got, job = web
+    for why, theirs in got["refusals"]["polygons"]:
+        assert theirs is not None, f"the browser accepted a {why} polygon"
+        body = Body(kind="polygon", x=1.0, y=1.0, d=1.0,
+                    points=_decode(job["refuse"]["polygons"][why]))
+        with pytest.raises(ValueError):
+            geometry.contour(body)
+
+    for code, theirs in zip(job["refuse"]["codes"], got["refusals"]["codes"]):
+        assert theirs is not None, f"the browser built NACA {code}"
+        gen = geometry.naca5 if len(code) == 5 else geometry.naca4
+        with pytest.raises(ValueError, match="no thickness"):
+            gen(code)
+
+    for (kind, aspect), theirs in zip(job["refuse"]["aspects"],
+                                      got["refusals"]["aspects"]):
+        assert theirs is not None, f"the browser accepted {kind} aspect {aspect}"
+        body = Body(kind=kind, x=1.0, y=1.0, d=1.0, aspect=float(aspect))
+        with pytest.raises(ValueError, match="aspect"):
+            geometry.nominal_area(body)
 
 
 def test_the_two_designation_parsers_agree(web):

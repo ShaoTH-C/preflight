@@ -45,6 +45,9 @@ def naca4(code: str, n: int = 200) -> np.ndarray:
     m = int(code[0]) / 100.0
     p = int(code[1]) / 10.0
     t = int(code[2:]) / 100.0
+    if t == 0.0:
+        raise ValueError(f"NACA {code} has no thickness: the two surfaces "
+                         f"coincide and the outline encloses nothing")
 
     x = _stations(n)
     yt = _thickness(x, t)
@@ -84,6 +87,9 @@ def naca5(code: str, n: int = 200) -> np.ndarray:
                          f"have {' '.join(sorted(_MEAN_LINES))}")
     p, r, k1 = line
     t = int(code[3:]) / 100.0
+    if t == 0.0:
+        raise ValueError(f"NACA {code} has no thickness: the two surfaces "
+                         f"coincide and the outline encloses nothing")
 
     x = _stations(n)
     yt = _thickness(x, t)
@@ -169,15 +175,28 @@ def _polygon_sdf(px, py, poly):
 _ELLIPSE_POINTS = 128
 
 
+def _checked_polygon(points) -> np.ndarray:
+    if not points:
+        raise ValueError("polygon body needs points")
+    poly = np.asarray(points, dtype=float)
+    if poly.ndim != 2 or poly.shape[1] != 2:
+        raise ValueError(f"polygon points must be pairs, got shape {poly.shape}")
+    if len(poly) < 3:
+        raise ValueError(f"a polygon needs 3 points, got {len(poly)}")
+    if not np.isfinite(poly).all():
+        bad = int(np.argmin(np.isfinite(poly).all(axis=1)))
+        raise ValueError(f"polygon point {bad} is not finite: "
+                         f"({poly[bad, 0]}, {poly[bad, 1]})")
+    return poly
+
+
 def contour(body: Body) -> np.ndarray | None:
     if body.kind == "naca":
         code = body.naca or "0012"
         gen = naca5 if len(code) == 5 else naca4
         return gen(code) - np.array([0.5, 0.0])
     if body.kind == "polygon":
-        if not body.points:
-            raise ValueError("polygon body needs points")
-        return np.asarray(body.points, dtype=float)
+        return _checked_polygon(body.points)
     if body.kind == "rect":
         hy = 0.5 * _aspect(body)
         return np.array([[-0.5, -hy], [0.5, -hy], [0.5, hy], [-0.5, hy]])
