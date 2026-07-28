@@ -1,6 +1,6 @@
 import './style.css';
 
-import type { CaseSpec } from '@contract';
+import type { Body, CaseSpec } from '@contract';
 import { bodies, cellSize, refKind } from '@contract';
 import { axis, nominalArea, volumeFraction } from './geometry/shapes';
 import { GpuSolver } from './solver/gpu';
@@ -9,11 +9,13 @@ import { assess } from './validity';
 import { FieldView } from './ui/canvas';
 import { Controls, SOR_DIVERGES_BELOW, autostart, buildSpec } from './ui/controls';
 import { Panel } from './ui/panel';
-import { Series, stats } from './ui/series';
+import type { PerBodyRow } from './ui/panel';
+import { Series, bodyStats, stats } from './ui/series';
 
 declare global {
   interface Window {
     wakelabAlive?: boolean;
+    wakelabReady?: boolean;
     wakelabFail?: (what: string) => void;
   }
 }
@@ -25,11 +27,23 @@ const BATCH = 32;
 
 const STATS_EVERY = 4;
 
+interface BodyRef {
+  label: string;
+  refKind: 'frontal' | 'chord';
+  refLength: number;
+}
+
 interface Rig {
   solver: GpuSolver;
   chi: Chi;
   areaRaster: number;
   areaNominal: number;
+  refs: BodyRef[];
+}
+
+function describeBody(b: Body, k: number): string {
+  const what = b.kind === 'naca' ? `naca ${b.naca}` : b.kind;
+  return `body ${k + 1}, ${what}`;
 }
 
 const pick = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -41,7 +55,7 @@ const rawEl = pick('raw');
 const dlTxt = pick<HTMLAnchorElement>('dl-txt');
 const dlCsv = pick<HTMLAnchorElement>('dl-csv');
 
-const view = new FieldView(canvas, legend);
+const view = new FieldView(canvas, pick<HTMLCanvasElement>('ghost'), legend);
 const controls = new Controls(pick('controls'));
 const panel = new Panel(
   { run: pick('run'), results: pick('results'), checks: pick('checks'), verdict: pick('verdict') },
@@ -68,8 +82,13 @@ async function assemble(spec: CaseSpec): Promise<Rig> {
   const centre = volumeFraction(all, axis(nx, h, false), axis(ny, h, false), h);
   let cells = 0;
   for (const c of centre) cells += c;
+  const solver = await GpuSolver.create(spec, BATCH);
+  if (solver.hRefBody.length !== all.length) {
+    throw new Error(`the solver divides ${solver.hRefBody.length} bodies and the spec asks`
+      + ` for ${all.length}; the per-body forces would be attributed to the wrong body`);
+  }
   return {
-    solver: await GpuSolver.create(spec, BATCH),
+    solver,
     chi: {
       centre,
       u: volumeFraction(all, axis(nx + 1, h, true), axis(ny, h, false), h),
@@ -77,6 +96,11 @@ async function assemble(spec: CaseSpec): Promise<Rig> {
     },
     areaRaster: cells * h * h,
     areaNominal: all.reduce((sum, b) => sum + nominalArea(b), 0),
+    refs: all.map((b, k) => ({
+      label: describeBody(b, k),
+      refKind: refKind(b),
+      refLength: solver.hRefBody[k],
+    })),
   };
 }
 
@@ -84,6 +108,7 @@ function halt(message: string) {
   failure = message;
   running = false;
   controls.setRunning(false);
+  window.wakelabReady = true;
   status();
   if (!rig) window.wakelabFail?.(message);
 }
@@ -131,9 +156,13 @@ function rawReport(summary: ReturnType<typeof stats>): string {
         + ` thrust ${(0.5 * s.flow.u_inf ** 2 * k.ct * k.span).toFixed(6)},`
         + ` ${(k.span / cellSize(s)).toFixed(1)} x ${(k.thickness / cellSize(s)).toFixed(1)} cells`,
     ]),
-    `${pad('angles')}positive is nose up`,
+    `${pad('view')}${s.view === 'top' ? 'top, a horizontal slice: no wing lift in plane'
+      : 'side, a vertical slice'}`,
+    `${pad('angles')}${s.view === 'top' ? 'positive is nose left (yaw)' : 'positive is nose up'}`,
     `${pad('reference')}${refKind(b)} = ${solver.hRef.toFixed(6)} d`
       + `${s.extra?.length ? ', the primary body only' : ''}`,
+    ...(rig.refs.length > 1 ? rig.refs.map((r, k) => `${pad(k === 0 ? '  per body' : '')}`
+      + `${r.label}: ${r.refKind} = ${r.refLength.toFixed(6)} d`) : []),
     '',
     `${pad('re')}${s.flow.re}`,
     `${pad('nu')}${solver.nu.toExponential(4)}`,
@@ -166,6 +195,17 @@ function rawReport(summary: ReturnType<typeof stats>): string {
       `${pad('st')}${summary.st === null ? 'none' : summary.st.toFixed(6)}`,
       `${pad('cycles')}${summary.cycles.toFixed(2)}`,
     );
+    if (rig.refs.length > 1) {
+      lines.push('');
+      for (const [k, r] of rig.refs.entries()) {
+        const w = bodyStats(series, s.time.t_stats_start, k);
+        lines.push(`${pad(k === 0 ? 'per body' : '')}${r.label}: `
+          + (w
+            ? `cd_mean ${w.cdMean.toFixed(6)}, cd_rms ${w.cdRms.toFixed(6)},`
+              + ` cl_mean ${w.clMean.toFixed(6)}, cl_rms ${w.clRms.toFixed(6)}`
+            : 'not reported by this solver'));
+      }
+    }
   } else {
     lines.push('', 'no averaging window yet');
   }
@@ -187,11 +227,21 @@ function attach(link: HTMLAnchorElement, text: string, type: string) {
   link.href = url;
 }
 
+function perBodyRows(tStatsStart: number): { rows: PerBodyRow[] | null; why: string } {
+  if (!rig || rig.refs.length < 2) return { rows: null, why: '' };
+  const rows = rig.refs.map((r, k) => ({ ...r, stats: bodyStats(series, tStatsStart, k) }));
+  if (rows.every((r) => r.stats === null)) {
+    return { rows, why: `Filled in once the averaging window opens at t = ${tStatsStart}.` };
+  }
+  return { rows, why: '' };
+}
+
 function refresh() {
   if (!rig) return;
   const { solver } = rig;
   const tStatsStart = solver.spec.time.t_stats_start;
   const summary = stats(series, tStatsStart);
+  const split = perBodyRows(tStatsStart);
   panel.render({
     validity: assess({
       spec: solver.spec,
@@ -220,6 +270,8 @@ function refresh() {
     keepsImpulsiveStart: series.length > 0 && series.from(tStatsStart) === 0
       && series.t[0] <= 1.5 * solver.dt,
     keepsTrigger: tStatsStart < solver.spec.numerics.trigger_t,
+    perBody: split.rows,
+    perBodyWhy: split.why,
   });
   const raw = rawReport(summary);
   rawEl.textContent = raw;
@@ -265,7 +317,8 @@ async function frame() {
           : 'no cause is measured here — more pressure sweeps or a finer grid is the usual fix'}`);
         return;
       }
-      series.push(s.t, cd, cl);
+      const own = active.solver.bodyCoefficients(s.fxBody, s.fyBody);
+      series.push(s.t, cd, cl, own.map((c) => c[0]), own.map((c) => c[1]));
     }
     maxDiv = Math.max(maxDiv ?? 0, await active.solver.maxDivergence());
     if (mine !== generation) return;
@@ -307,6 +360,7 @@ async function rebuild() {
     const next = await assemble(spec);
     if (mine !== generation) return;
     rig = next;
+    window.wakelabReady = true;
     next.solver.sorSweeps = controls.settings.sorSweeps;
 
     view.setSpec(spec, next.solver.handles(), next.chi);
@@ -315,14 +369,16 @@ async function rebuild() {
       `h     ${cellSize(spec).toExponential(3)} d`,
       `dt    ${next.solver.dt.toExponential(3)} d/u`,
       `nu    ${next.solver.nu.toExponential(3)}`,
-      `body  x = ${spec.body!.x} d, ${spec.domain.lx - spec.body!.x} d of wake`,
-      `spec  angle_deg = ${spec.body!.angle_deg}`,
-      ...(spec.disks ?? []).map((k) => `disc  ct = ${k.ct.toFixed(3)} 2D,`
+      ...bodies(spec).map((b, k) => `b${k + 1}    x = ${b.x} d,`
+        + ` ${+(spec.domain.lx - b.x).toFixed(2)} d of wake, angle_deg = ${b.angle_deg}`),
+      ...(spec.disks ?? []).map((k, n) => `d${n + 1}    ct = ${k.ct.toFixed(3)} 2D,`
         + ` span ${(k.span / cellSize(spec)).toFixed(1)} cells`),
     ]);
     paint();
     await collectStats();
+    if (mine !== generation) return;
     refresh();
+    if (running) void frame();
   } catch (e) {
     halt(String(e instanceof Error ? e.message : e));
   }
@@ -357,6 +413,8 @@ controls.onCommand = (cmd) => {
   else toggle();
 };
 
+view.onMove = (target, x, y) => controls.moveItem(target.kind, target.index, x, y);
+
 if (!navigator.gpu) {
   const blocked = document.createElement('p');
   blocked.className = 'blocked';
@@ -367,6 +425,6 @@ if (!navigator.gpu) {
   halt('no WebGPU adapter');
 } else {
   void rebuild().then(() => {
-    if (autostart() && !failure) toggle();
+    if (autostart() && !failure && !running) toggle();
   });
 }

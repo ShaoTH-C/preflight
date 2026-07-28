@@ -1,7 +1,14 @@
 import type { Check, Status, Validity } from '@contract';
 import { worst } from '@contract';
 import { LIMIT_CYCLE_EXCURSION } from './series';
-import type { Series, Stats } from './series';
+import type { BodyStats, Series, Stats } from './series';
+
+export interface PerBodyRow {
+  label: string;
+  refKind: 'frontal' | 'chord';
+  refLength: number;
+  stats: BodyStats | null;
+}
 
 export interface PanelData {
   validity: Validity;
@@ -16,6 +23,8 @@ export interface PanelData {
   refLength: number;
   keepsImpulsiveStart: boolean;
   keepsTrigger: boolean;
+  perBody: PerBodyRow[] | null;
+  perBodyWhy: string;
 }
 
 const RESIDUAL_IDS = ['pressure_residual', 'divergence'];
@@ -106,6 +115,8 @@ export class Panel {
   private runTable: HTMLTableElement;
   private resultTable: HTMLTableElement;
   private resultNote: HTMLParagraphElement;
+  private perBodyTable: HTMLTableElement;
+  private perBodyNote: HTMLParagraphElement;
   private checkTable: HTMLTableElement;
   private verdict: HTMLElement;
   private trace: HTMLCanvasElement;
@@ -125,7 +136,12 @@ export class Panel {
 
     this.resultTable = table(['quantity', 'value', 'status', 'derived'], [1]);
     this.resultNote = el('p', 'meta');
-    hosts.results.append(this.resultTable, this.resultNote);
+    this.perBodyTable = table(
+      ['body', 'divides by', 'Cd mean', 'Cd rms', 'Cl mean', 'Cl rms'], [1, 2, 3, 4, 5],
+    );
+    this.perBodyNote = el('p', 'meta');
+    hosts.results.append(this.resultTable, this.resultNote,
+      this.perBodyTable, this.perBodyNote);
 
     this.checkTable = table(['check', 'measured', 'threshold', 'status', 'gates'], [1]);
     hosts.checks.append(this.checkTable);
@@ -140,6 +156,7 @@ export class Panel {
     this.renderVerdict(d.validity);
     this.renderRun(d);
     this.renderResults(d);
+    this.renderPerBody(d);
     this.renderChecks(d.validity.checks);
     this.renderTrace(d);
   }
@@ -292,6 +309,26 @@ export class Panel {
     this.resultNote.textContent =
       `Coefficients divide by ${sym} = ${num(d.refLength)} d, the ${name}, chosen by body kind.`
       + ` Gating checks not OK: ${gateNote}. Which ones is in the table below.`;
+  }
+
+  private renderPerBody(d: PanelData) {
+    const hide = d.perBody === null;
+    this.perBodyTable.hidden = hide;
+    this.perBodyNote.hidden = hide;
+    if (!d.perBody) return;
+    body(this.perBodyTable).replaceChildren(...d.perBody.map((r) => {
+      const s = r.stats;
+      const sym = r.refKind === 'chord' ? 'c' : 'H';
+      return rowOf([
+        r.label,
+        `${sym} = ${num(r.refLength)} d`,
+        coef(s?.cdMean), coef(s?.cdRms), coef(s?.clMean), coef(s?.clRms),
+      ], ['name', 'dim', 'num result', 'num', 'num result', 'num']);
+    }));
+    this.perBodyNote.textContent = d.perBodyWhy
+      || 'Each body over its own reference length, which is the only form of these'
+      + ' numbers that compares against anything. The single figures above are the'
+      + " summed force over the primary's, which multi_body refuses.";
   }
 
   private renderChecks(checks: Check[]) {

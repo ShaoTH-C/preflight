@@ -79,9 +79,13 @@ let seq = 0;
 export interface AirfoilInput {
   root: HTMLElement;
   show(text: string): void;
+  // a late pick would land on whatever body has this index by then
+  dispose(): void;
 }
 
-export function createAirfoilInput(onPick: (p: AirfoilPick) => void): AirfoilInput {
+export function createAirfoilInput(
+  onPick: (p: AirfoilPick) => void, help = true,
+): AirfoilInput {
   const root = el('div', 'airfoil');
   const box = el('textarea');
   box.id = `airfoil-${(seq += 1)}`;
@@ -91,11 +95,13 @@ export function createAirfoilInput(onPick: (p: AirfoilPick) => void): AirfoilInp
   const label = el('label', undefined, 'section');
   label.htmlFor = box.id;
   const status = el('p', 'hint');
-  const help = el('p', 'hint',
-    'Designation, or the Selig or Lednicer coordinates from airfoiltools.com '
-    + 'pasted or dropped in.');
 
-  root.append(label, box, status, help);
+  root.append(label, box, status);
+  if (help) {
+    root.append(el('p', 'hint',
+      'Designation, or the Selig or Lednicer coordinates from airfoiltools.com '
+      + 'pasted or dropped in.'));
+  }
 
   let last = '';
   let timer = 0;
@@ -152,6 +158,9 @@ export function createAirfoilInput(onPick: (p: AirfoilPick) => void): AirfoilInp
       const r = interpret(text);
       if (r?.ok) last = JSON.stringify(r.pick);
       read(false);
+    },
+    dispose() {
+      clearTimeout(timer);
     },
   };
 }

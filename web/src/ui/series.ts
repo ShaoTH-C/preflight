@@ -10,17 +10,30 @@ export class Series {
   readonly t: number[] = [];
   readonly cd: number[] = [];
   readonly cl: number[] = [];
+  readonly cdBody: number[][] = [];
+  readonly clBody: number[][] = [];
 
-  push(t: number, cd: number, cl: number) {
+  push(t: number, cd: number, cl: number, cdBody?: number[], clBody?: number[]) {
     this.t.push(t);
     this.cd.push(cd);
     this.cl.push(cl);
+    if (!cdBody || !clBody) return;
+    while (this.cdBody.length < cdBody.length) {
+      this.cdBody.push([]);
+      this.clBody.push([]);
+    }
+    for (let k = 0; k < this.cdBody.length; k++) {
+      this.cdBody[k].push(cdBody[k]);
+      this.clBody[k].push(clBody[k]);
+    }
   }
 
   clear() {
     this.t.length = 0;
     this.cd.length = 0;
     this.cl.length = 0;
+    this.cdBody.length = 0;
+    this.clBody.length = 0;
   }
 
   get length() {
@@ -55,6 +68,33 @@ export interface Stats {
   cycles: number;
   steady: boolean;
   excursion: number;
+}
+
+export interface BodyStats {
+  cdMean: number;
+  cdRms: number;
+  clMean: number;
+  clRms: number;
+  clMax: number;
+}
+
+export function bodyStats(s: Series, tStart: number, k: number): BodyStats | null {
+  const cd = s.cdBody[k];
+  const cl = s.clBody[k];
+  if (!cd || !cl || cd.length !== s.length) return null;
+  const i0 = s.from(tStart);
+  if (s.length - i0 < 2) return null;
+  const mask = new Array<boolean>(s.length);
+  for (let i = 0; i < s.length; i++) mask[i] = i >= i0;
+  const w = summarise(s.t, cd, cl, mask);
+  if (!w) return null;
+  return {
+    cdMean: w.cd_mean,
+    cdRms: w.cd_rms,
+    clMean: w.cl_mean,
+    clRms: w.cl_rms,
+    clMax: w.cl_max,
+  };
 }
 
 export function stats(s: Series, tStart: number): Stats | null {

@@ -7,9 +7,15 @@
   </head>
   <body>
     <script>
+      var failures = 0;
       window.wakelabFail = function (what) {
+        failures++;
         var box = document.getElementById('fatal');
         if (!box) return;
+        if (failures > 1) {
+          box.dataset.more = failures - 1;
+          return;
+        }
         box.hidden = false;
         box.textContent = 'wakelab did not start: ' + what
           + '. Nothing below this line is a result.';
@@ -22,7 +28,9 @@
         if (verdict) verdict.textContent = 'nothing was solved';
       };
       addEventListener('error', function (e) {
-        window.wakelabFail(e.message || 'script error');
+        // a stylesheet or image that fails lands here without a message
+        window.wakelabFail(e.message
+          || (e.target && e.target.src ? 'could not load ' + e.target.src : 'script error'));
       });
       addEventListener('unhandledrejection', function (e) {
         window.wakelabFail((e.reason && e.reason.message) || String(e.reason));
@@ -31,6 +39,15 @@
       setTimeout(function () {
         if (!window.wakelabAlive) window.wakelabFail('the application module never ran');
       }, 15000);
+      setTimeout(function () {
+        if (window.wakelabReady || failures) return;
+        var status = document.getElementById('status');
+        if (status && status.dataset.error !== '1') {
+          status.textContent = 'still building after 60 s. Nothing has failed and nothing'
+            + ' has been solved; a large grid on a slow adapter does take this long.';
+          status.dataset.stalled = '1';
+        }
+      }, 60000);
     </script>
     <div class="wrap">
       <h1>wakelab</h1>
@@ -44,7 +61,10 @@
         <div class="side" id="controls"></div>
 
         <div class="main">
-          <canvas id="field"></canvas>
+          <div class="stage">
+            <canvas id="field"></canvas>
+            <canvas id="ghost"></canvas>
+          </div>
           <p class="meta" id="legend"></p>
           <p class="meta" id="status">idle</p>
 
