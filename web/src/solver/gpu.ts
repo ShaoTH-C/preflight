@@ -1,6 +1,7 @@
 import type { CaseSpec } from '@contract';
 import { bodies, cellSize, nu as specNu } from '@contract';
 import { axis, referenceLength, volumeFraction } from '../geometry/shapes';
+import { diskSources } from './disc';
 import kernels from './kernels.wgsl?raw';
 
 const WG = 64;
@@ -100,7 +101,7 @@ export class GpuSolver {
     const chiU = volumeFraction(all, xu, yu, h);
     const chiV = volumeFraction(all, xv, yv, h);
 
-    const coef = new Float32Array(nU + 2 * nV);
+    const coef = new Float32Array(2 * nU + 3 * nV);
     for (let k = 0; k < nU; k++) coef[k] = Math.exp((-chiU[k] * this.dt) / n.eta);
     for (let k = 0; k < nV; k++) coef[nU + k] = Math.exp((-chiV[k] * this.dt) / n.eta);
     for (let i = 0; i < nx; i++) {
@@ -110,6 +111,13 @@ export class GpuSolver {
           n.trigger_amp * this.spec.flow.u_inf * Math.exp(-r2 / (0.5 * body.d) ** 2);
       }
     }
+    if (this.spec.disks?.length) {
+      const { fu, fv } = diskSources(
+        this.spec.disks, nx, ny, h, this.spec.flow.u_inf, xu, yu, xv, yv,
+      );
+      coef.set(fu, nU + 2 * nV);
+      coef.set(fv, 2 * nU + 2 * nV);
+    }
 
     const vel0 = new Float32Array(nU + nV);
     vel0.fill(this.spec.flow.u_inf, 0, nU);
@@ -118,7 +126,7 @@ export class GpuSolver {
       vel: this.storage(nU + nV),
       rhs: this.storage(nU + nV),
       prev: this.storage(nU + nV),
-      coef: this.storage(nU + 2 * nV),
+      coef: this.storage(2 * nU + 3 * nV),
       pres: this.storage(nP),
       div: this.storage(nP),
       acc: this.storage(this.nGroups * 2 + this.maxSteps * 2),

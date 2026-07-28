@@ -115,12 +115,14 @@ fn advance(@builtin(global_invocation_id) g: vec3<u32>) {
 
   if (i >= 1 && i < nx && j < ny) {
     let k = iu(i, j);
-    vel[k] = vel[k] + P.dt * (w1 * rhsBuf[k] - w0 * prevBuf[k]);
+    vel[k] = vel[k] + P.dt * (w1 * rhsBuf[k] - w0 * prevBuf[k])
+           + P.dt * coef[nU() + 2u * nV() + k];
   }
   if (i < nx && j >= 1 && j < ny) {
     let k = iv(i, j);
     vel[k] = vel[k] + P.dt * (w1 * rhsBuf[k] - w0 * prevBuf[k])
-           + P.dt * S.kick * coef[nU() + nV() + (k - nU())];
+           + P.dt * S.kick * coef[nU() + nV() + (k - nU())]
+           + P.dt * coef[2u * nU() + 2u * nV() + (k - nU())];
   }
 }
 
