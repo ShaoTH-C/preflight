@@ -7,6 +7,7 @@ import kernels from './kernels.wgsl?raw';
 const WG = 64;
 const TILE = 8;
 const STEP_STRIDE = 256; // minUniformBufferOffsetAlignment
+const OMEGA = 1.85; // diverges from 1.92 up, see bench/pressure_residual.py --stability
 
 const ENTRIES = ['rhs', 'advance', 'outflow', 'penalise', 'reduceForce',
   'partialBody', 'reduceBodies', 'divergence', 'correct'] as const;
@@ -54,7 +55,10 @@ export class GpuSolver {
 
   t = 0;
   steps = 0;
-  sorSweeps = 24;
+  // sweeps for the last projection of a step
+  sorSweeps = 32;
+  sorWarmup: number | null = 8;
+  readonly omega: number;
 
   private device: GPUDevice;
   private pipes = new Map<string, GPUComputePipeline>();
@@ -73,7 +77,8 @@ export class GpuSolver {
   private reads: Partial<Record<'u' | 'v' | 'p', GPUBuffer>> = {};
   private dead = false;
 
-  private constructor(device: GPUDevice, spec: CaseSpec, maxSteps: number) {
+  private constructor(device: GPUDevice, spec: CaseSpec, maxSteps: number,
+                      omega?: number) {
     this.device = device;
     this.spec = spec;
     this.nx = spec.domain.nx;
@@ -90,20 +95,21 @@ export class GpuSolver {
     this.nV = this.nx * (this.ny + 1);
     this.nP = this.nx * this.ny;
     this.nGroups = Math.ceil(Math.max(this.nU, this.nV) / WG);
+    this.omega = omega ?? OMEGA;
   }
 
   private get split(): boolean {
     return this.nBodies > 1;
   }
 
-  static async create(spec: CaseSpec, maxSteps = 512): Promise<GpuSolver> {
+  static async create(spec: CaseSpec, maxSteps = 512, omega?: number): Promise<GpuSolver> {
     if (spec.kind !== 'external') throw new Error('the gpu solver only does external cases');
     // Dual-GPU laptops hand out the slow one by default
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('no WebGPU adapter');
     const device = await adapter.requestDevice();
 
-    const s = new GpuSolver(device, spec, maxSteps);
+    const s = new GpuSolver(device, spec, maxSteps, omega);
     const info = adapter.info;
     s.adapterName = [info?.description || info?.device || info?.architecture,
       info?.vendor].filter(Boolean).join(', ') || 'adapter unnamed';
@@ -188,7 +194,7 @@ export class GpuSolver {
       n.convection === 'blend' ? n.blend : n.convection === 'upwind' ? 1 : 0,
       this.spec.flow.u_inf,
       this.spec.flow.walls === 'noslip' ? -1 : 1,
-      1.85,
+      this.omega,
     ]);
     new Uint32Array(params, 36, 3).set([this.nGroups, this.maxSteps, this.nBodies]);
     this.buf.params = device.createBuffer({
@@ -263,13 +269,11 @@ export class GpuSolver {
     });
   }
 
-  private pass(enc: GPUCommandEncoder, name: string, gx: number, gy: number, slot: number) {
-    const p = enc.beginComputePass();
+  private pass(p: GPUComputePassEncoder, name: string, gx: number, gy: number, slot: number) {
     p.setPipeline(this.pipes.get(name)!);
     p.setBindGroup(0, this.bind0);
     p.setBindGroup(1, this.bindStep, [slot * STEP_STRIDE]);
     p.dispatchWorkgroups(gx, gy);
-    p.end();
   }
 
   async run(count: number): Promise<StepSample[]> {
@@ -301,25 +305,32 @@ export class GpuSolver {
     enc.clearBuffer(this.buf.acc, logOffset, count * 2 * 4);
     if (this.split) enc.clearBuffer(this.buf.acc, bodyLogOffset, bodyBytes);
     for (let k = 0; k < count; k++) {
-      this.pass(enc, 'rhs', gx, gy, k);
-      this.pass(enc, 'advance', gx, gy, k);
+      // no buffer copies inside a compute pass
+      const a = enc.beginComputePass();
+      this.pass(a, 'rhs', gx, gy, k);
+      this.pass(a, 'advance', gx, gy, k);
+      a.end();
       enc.copyBufferToBuffer(this.buf.rhs, 0, this.buf.prev, 0, velBytes);
-      this.pass(enc, 'outflow', gj, 1, k);
+      const b = enc.beginComputePass();
+      this.pass(b, 'outflow', gj, 1, k);
       for (let it = 0; it < n.penalty_iters; it++) {
         // before penalise overwrites the field it reads
-        if (this.split) this.pass(enc, 'partialBody', this.nGroups, 1, k);
-        this.pass(enc, 'penalise', this.nGroups, 1, k);
-        this.pass(enc, 'reduceForce', 1, 1, k);
-        if (this.split) this.pass(enc, 'reduceBodies', 1, 1, k);
-        this.pass(enc, 'divergence', gx, gy, k);
-        for (let s = 0; s < this.sorSweeps; s++) {
-          this.pass(enc, 'sor0', gx, gy, k);
-          this.pass(enc, 'sor1', gx, gy, k);
+        if (this.split) this.pass(b, 'partialBody', this.nGroups, 1, k);
+        this.pass(b, 'penalise', this.nGroups, 1, k);
+        this.pass(b, 'reduceForce', 1, 1, k);
+        if (this.split) this.pass(b, 'reduceBodies', 1, 1, k);
+        this.pass(b, 'divergence', gx, gy, k);
+        const sweeps = it === n.penalty_iters - 1
+          ? this.sorSweeps : Math.min(this.sorWarmup ?? this.sorSweeps, this.sorSweeps);
+        for (let s = 0; s < sweeps; s++) {
+          this.pass(b, 'sor0', gx, gy, k);
+          this.pass(b, 'sor1', gx, gy, k);
         }
-        this.pass(enc, 'correct', gx, gy, k);
+        this.pass(b, 'correct', gx, gy, k);
       }
+      if (k === count - 1) this.pass(b, 'divergence', gx, gy, k);
+      b.end();
     }
-    this.pass(enc, 'divergence', gx, gy, count - 1);
     enc.copyBufferToBuffer(this.buf.acc, logOffset, this.readForce, 0, count * 2 * 4);
     if (this.readBody) {
       enc.copyBufferToBuffer(this.buf.acc, bodyLogOffset, this.readBody, 0, bodyBytes);

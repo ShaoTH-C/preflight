@@ -5,17 +5,21 @@ import { join } from 'node:path';
 
 const CHROME = process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
-const url = process.argv[2];
-const expression = process.argv[3];
-const shotArg = process.argv.indexOf('--shot');
-const shot = shotArg > 0 ? process.argv[shotArg + 1] : null;
+const argv = process.argv.slice(2);
+const software = argv.includes('--swiftshader');
+const shotArg = argv.indexOf('--shot');
+const shot = shotArg >= 0 ? argv[shotArg + 1] : null;
 // last colon, a Windows path has one too
 const cut = shot ? shot.lastIndexOf(':') : -1;
 const sized = cut > 1 && /^\d+x\d+$/.test(shot.slice(cut + 1));
 const shotPath = sized ? shot.slice(0, cut) : shot;
 const [shotW, shotH] = (sized ? shot.slice(cut + 1) : '1600x1000').split('x').map(Number);
+// without the guard a missing --shot eats the url
+const [url, expression] = argv.filter(
+  (a, i) => !a.startsWith('--') && !(shotArg >= 0 && i === shotArg + 1),
+);
 if (!url || !expression) {
-  console.error('usage: node tools/headless.mjs <url> "<expression>"');
+  console.error('usage: node tools/headless.mjs <url> "<expression>" [--shot out.png] [--swiftshader]');
   process.exit(2);
 }
 
@@ -25,7 +29,7 @@ const chrome = spawn(CHROME, [
   '--headless=new',
   '--disable-gpu-sandbox',
   '--enable-unsafe-webgpu',
-  '--use-webgpu-adapter=swiftshader',
+  ...(software ? ['--use-webgpu-adapter=swiftshader'] : []),
   '--disable-extensions',
   '--no-first-run',
   '--remote-debugging-port=0',
