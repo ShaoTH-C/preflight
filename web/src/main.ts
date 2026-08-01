@@ -290,6 +290,7 @@ function refresh() {
     perBody: split.rows,
     perBodyWhy: split.why,
   });
+  controls.setRate(stepsPerSecond);
   const raw = rawReport(summary);
   rawEl.textContent = raw;
   attach(dlTxt, raw, 'text/plain');

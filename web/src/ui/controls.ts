@@ -3,10 +3,12 @@
 //   k<n> = ctm_span_x_y_angle
 
 import type { Body, BodyKind, CaseSpec, Disk } from '@contract';
-import { DEFAULT_NUMERICS, SCHEMA_VERSION, momentumToTwoD } from '@contract';
+import { DEFAULT_NUMERICS, SCHEMA_VERSION, cellSize, momentumToTwoD, nu } from '@contract';
 import { parseDesignation } from '../geometry/shapes';
+import { pickDt } from '../solver/gpu';
 import type { AirfoilInput } from './airfoil-input';
 import { createAirfoilInput } from './airfoil-input';
+import { duration } from './pace';
 
 export type FieldName = 'vorticity' | 'speed' | 'pressure';
 export type Shape = BodyKind;
@@ -254,7 +256,8 @@ function fromQuery(): Settings {
     cellsPerD: Math.round(num('cells', 12, 4, 32) / 2) * 2,
     lx,
     ly,
-    sorSweeps: Math.round(num('sor', 24, 4, 128) / 4) * 4,
+    // 24 leaves max|div| at 9.13e-3 on 360x240, 32 at 5.99e-3
+    sorSweeps: Math.round(num('sor', 32, 4, 128) / 4) * 4,
     tStats: num('tstats', 40, 0, 200),
     field: field === 'speed' || field === 'pressure' ? field : 'vorticity',
     view: view === 'top' ? 'top' : 'side',
@@ -431,6 +434,8 @@ export class Controls {
   private viewNote: HTMLParagraphElement;
   private noBodies: HTMLParagraphElement;
   private sweepRow: Row;
+  private costNote: HTMLParagraphElement;
+  private rate = 0;
 
   constructor(host: HTMLElement) {
     this.settings = fromQuery();
@@ -501,6 +506,9 @@ export class Controls {
       () => s.ly, (v) => { s.ly = v; },
       () => `${s.ly} d → ${Math.round(s.ly * s.cellsPerD)} cells`, 'rebuild');
 
+    this.costNote = el('p', 'hint');
+    grid.append(this.costNote);
+
     const sor = this.simple(grid, 'pressure sweeps', [4, 128, 4],
       () => s.sorSweeps, (v) => { s.sorSweeps = v; }, () => `${s.sorSweeps} sweeps`, 'restat');
     this.sweepRow = sor.row;
@@ -557,6 +565,31 @@ export class Controls {
 
   setDerived(lines: string[]) {
     this.derived.textContent = lines.join('\n');
+  }
+
+  setRate(stepsPerSecond: number) {
+    this.rate = stepsPerSecond;
+    this.paintCost();
+  }
+
+  // the steps are exact, the seconds assume the current rate
+  private paintCost() {
+    const s = this.settings;
+    this.costNote.hidden = s.bodies.length === 0 && s.disks.length === 0;
+    if (this.costNote.hidden) return;
+    const spec = buildSpec(s);
+    const cells = spec.domain.nx * spec.domain.ny;
+    const parts = [`${cells.toLocaleString('en-US')} cells`];
+    if (s.tStats <= 0) {
+      parts.push('averaging from the first step');
+    } else {
+      const steps = Math.ceil(s.tStats / pickDt(spec, cellSize(spec), nu(spec)));
+      parts.push(`${steps.toLocaleString('en-US')} steps to t = ${s.tStats}`);
+      if (this.rate > 0) {
+        parts.push(`about ${duration(steps / this.rate)} at the current rate`);
+      }
+    }
+    this.costNote.textContent = parts.join(', ');
   }
 
   private commit(change: Change) {
@@ -827,6 +860,8 @@ export class Controls {
     this.sweepRow.note.textContent = starved
       ? `below ${SOR_DIVERGES_BELOW} this diverges — measured, not a safety margin`
       : 'the picture barely changes as this drops; the residual behind it does';
+
+    this.paintCost();
   }
 
   private writeQuery() {
