@@ -3,11 +3,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from flyingqual.lti import StateSpace, pair_eigenvalues, zeros_of
+from flyingqual.lti import Mode, StateSpace, pair_eigenvalues, zeros_of
 from flyingqual.metrics import bandwidth_and_phase_delay, cap, gibson_dropback
 from flyingqual.modes import (
     LateralIndex,
     LongitudinalIndex,
+    ModePair,
     identify_lateral,
     identify_longitudinal,
     n_per_alpha,
@@ -292,6 +293,20 @@ def test_the_lateral_participation_gaps_are_wide_on_a_conventional_airframe():
     assert dr_gap == pytest.approx(1.410, abs=0.001)
     assert rollness[1] - rollness[0] == pytest.approx(1.559, abs=0.001)
     assert sorted(float(cols[k][2]) for k in rest) == pytest.approx([0.023, 0.153], abs=0.001)
+
+
+def test_zeta_times_wn_is_the_real_part_it_is_supposed_to_be():
+    lat = identify_lateral(StateSpace(_lateral(), _LATERAL_B))
+    dr = lat.dutch_roll
+    assert dr.is_oscillatory
+    assert dr.zeta_wn_rad_s == pytest.approx(-dr.eigenvalues[0].real, rel=1e-12)
+
+    coupled = identify_lateral(StateSpace(_lateral(l_phi=-4.0), _LATERAL_B)).roll_spiral
+    assert coupled.zeta_wn_rad_s == pytest.approx(-coupled.eigenvalues[0].real, rel=1e-12)
+
+    straddling = ModePair((Mode(complex(-1.0, 0.0)), Mode(complex(0.5, 0.0))))
+    assert np.isnan(straddling.wn_rad_s)
+    assert np.isnan(straddling.zeta_wn_rad_s)
 
 
 def test_four_real_roots_still_split_by_participation():

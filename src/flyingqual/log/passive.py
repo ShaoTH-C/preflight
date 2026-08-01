@@ -503,6 +503,17 @@ def detect_turn_entries(log: FlightLog, rate_hz: float = 25.0,
     return entries
 
 
+def fit_spiral(log: FlightLog) -> Unavailable:
+    return Unavailable(
+        "T2_s",
+        "no spiral estimator exists in this package: a time to double needs a hands-off "
+        "stretch longer than the divergence, over which a trim offset and a wind gradient "
+        "are not separable from a spiral by anything shipped here",
+        "linearize a model instead - `flyingqual model --axis lat` classifies the spiral "
+        "against Table VIII",
+        Tier.PASSIVE)
+
+
 @dataclass
 class RollMode:
     tau: Estimate

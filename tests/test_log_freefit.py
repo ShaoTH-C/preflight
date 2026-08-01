@@ -228,3 +228,19 @@ def test_dutch_roll_refuses_on_a_longitudinal_only_log():
     r = fit_dutch_roll(log)
     assert isinstance(r, Unavailable)
     assert r.what_would_fix_it
+
+
+def test_the_zeta_wn_product_is_the_decay_rate_with_a_stated_error_bar():
+    t, y = damped(0.15, snr_db=30, seed=3)
+    f = fit_free_mode(t, y, BAND, "test")
+    assert isinstance(f, ModalFit)
+
+    zw = f.zeta_wn
+    assert zw.value == pytest.approx(f.zeta.value * f.wn.value, rel=1e-12)
+    assert zw.value == pytest.approx(-f.eigenvalue.real, rel=1e-12)
+    assert zw.unit == "rad/s"
+
+    perfect = 0.15 * WN
+    lo, hi = zw.interval(2.0)
+    assert lo <= perfect <= hi, f"{perfect:.4f} not in [{lo:.4f}, {hi:.4f}]"
+    assert zw.sigma >= f.wn.value * f.zeta.sigma, "the propagation must not shrink a term"

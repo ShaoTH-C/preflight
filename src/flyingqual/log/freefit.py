@@ -107,6 +107,13 @@ class ModalFit:
         return complex(-z * wn, wn * np.sqrt(max(0.0, 1.0 - z * z)))
 
     @property
+    def zeta_wn(self) -> Estimate:
+        z, wn = self.zeta.value, self.wn.value
+        s = float(np.hypot(wn * self.zeta.sigma, z * self.wn.sigma))
+        return Estimate(float(z * wn), s, "rad/s", min(self.zeta.n, self.wn.n),
+                        "zeta*wn, factors propagated as independent")
+
+    @property
     def mode(self) -> Mode:
         return Mode(self.eigenvalue, name=self.metric)
 

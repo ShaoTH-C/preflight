@@ -131,6 +131,10 @@ class ModePair:
         return float(-(l1 + l2) / (2 * wn))
 
     @property
+    def zeta_wn_rad_s(self) -> float:
+        return float(self.zeta * self.wn_rad_s)
+
+    @property
     def time_constants_s(self) -> tuple[float, ...]:
         return tuple(float("inf") if abs(z.real) < 1e-12 else float(-1.0 / z.real)
                      for z in self.eigenvalues if abs(z.imag) < 1e-12)
