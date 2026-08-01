@@ -130,7 +130,10 @@ for (const job of jobs) {
   const h = sp.domain.lx / nx;
   const chiU = S.volumeFraction([sp.body], S.axis(nx+1,h,true), S.axis(ny,h,false), h);
   const chiV = S.volumeFraction([sp.body], S.axis(nx,h,false), S.axis(ny+1,h,true), h);
-  const s = await G.GpuSolver.create(sp, %d, job.omega);
+  // "young" rather than a number: the formula belongs to the solver module, so
+  // this side never grows a second copy of it to drift against
+  const om = job.omega === 'young' ? G.sorOmega(nx, ny) : job.omega;
+  const s = await G.GpuSolver.create(sp, %d, om);
   s.sorSweeps = job.sweeps;
   s.sorWarmup = job.warmup === undefined ? null : job.warmup;
   let solveMs = 0, done = 0, maxDiv = 0, leakMax = 0, leakMean = 0, bad = null;
@@ -374,11 +377,6 @@ STABILITY_OMEGA = (1.70, 1.80, 1.85, 1.88, 1.90, 1.92, 1.94, 1.96)
 STABILITY_T_END = 5.0
 
 
-def young(nx: int, ny: int) -> float:
-    j = 0.5 * (np.cos(np.pi / nx) + np.cos(np.pi / ny))
-    return float(2 / (1 + np.sqrt(1 - j * j)))
-
-
 def stability(warmup=8, sweeps=24):
     print(f"Re=100, penalty_iters=4, warmup={warmup}, final={sweeps}, "
           f"to t={STABILITY_T_END:.0f}")
@@ -386,22 +384,22 @@ def stability(warmup=8, sweeps=24):
     for cells, lx, ly in STABILITY_GRIDS:
         sp = spec_at(cells, 4, STABILITY_T_END, 0.0, lx, ly)
         nx, ny = sp.domain.nx, sp.domain.ny
-        w = young(nx, ny)
         steps = step_count(sp, STABILITY_T_END)
         jobs = [{"cells": cells, "sweeps": sweeps, "iters": 4, "warmup": warmup,
                  "steps": steps, "every": 4, "spec": sp.to_dict(), "omega": o}
-                for o in (*STABILITY_OMEGA, round(w, 4))]
+                for o in (*STABILITY_OMEGA, "young")]
         print(f"\n{'':->58}\n{cells} cells/d, {lx:.0f}x{ly:.0f} d, {nx}x{ny}, "
-              f"{steps} steps, young {w:.4f}", flush=True)
+              f"{steps} steps", flush=True)
         rows = run_jobs(jobs)
-        print(f"adapter: {rows[0]['adapter']}\n")
+        w = rows[-1]["omega"]
+        print(f"adapter: {rows[0]['adapter']}, young {w:.4f}\n")
         print(f"  {'omega':>7} {'':>6} {'max|div|':>9}  verdict")
         for r in rows:
             for e in r["errors"]:
                 print(f"  gpu error (omega {r['omega']}): {e}")
             d = r["diverged"]
             cell = "" if d else f"{r['max_div']:.2e}"
-            print(f"  {r['omega']:>7.4f} {'young' if abs(r['omega'] - w) < 5e-5 else '':>6} "
+            print(f"  {r['omega']:>7.4f} {'young' if r['omega'] == w else '':>6} "
                   f"{cell:>9}  "
                   + (f"diverged, step {d['step']} t {d['t']:.4f}" if d
                      else f"survived, Cd {r['cd'][-1]:.4f}"), flush=True)
