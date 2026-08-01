@@ -57,6 +57,7 @@ export class GpuSolver {
   steps = 0;
   // sweeps for the last projection of a step
   sorSweeps = 32;
+  // sweeps for the earlier ones, 4 diverges on 360x240
   sorWarmup: number | null = 8;
   readonly omega: number;
 
@@ -442,6 +443,12 @@ export class GpuSolver {
     dst.unmap();
     return out;
   }
+}
+
+// Young's optimum. Only for the bench, the solver diverges there
+export function sorOmega(nx: number, ny: number): number {
+  const jacobi = 0.5 * (Math.cos(Math.PI / nx) + Math.cos(Math.PI / ny));
+  return 2 / (1 + Math.sqrt(1 - jacobi * jacobi));
 }
 
 export function pickDt(spec: CaseSpec, h: number, nu: number): number {
