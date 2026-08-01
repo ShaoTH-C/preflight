@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import pathlib
 
 import numpy as np
 import pytest
@@ -28,6 +29,21 @@ def checks(payload, block=None):
 def refused_metrics(payload, block=None):
     rows = payload[block]["refusals"] if block else payload["refusals"]
     return {r["metric"] for r in rows}
+
+
+def test_the_shipped_version_is_one_number_in_three_places():
+    import re
+
+    from flyingqual import __version__
+
+    cff = (pathlib.Path(__file__).resolve().parents[1] / "CITATION.cff").read_text("utf-8")
+    cited = re.search(r"^version:\s*(\S+)\s*$", cff, re.M)
+    assert cited is not None, "CITATION.cff has no version field"
+    assert cited.group(1) == __version__
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
 
 
 def test_spec_prints_the_ladder_and_its_provenance(capsys):
@@ -198,6 +214,17 @@ def test_the_lateral_log_block_mirrors_the_longitudinal_one(rudder_log, capsys):
         assert {"verdicts", "refusals", "notes", "worst"} <= set(payload[name])
     assert payload["verdicts"] == (payload["longitudinal"]["verdicts"]
                                    + payload["lateral"]["verdicts"])
+
+
+def test_a_refused_longitudinal_axis_does_not_fail_a_run_the_lateral_axis_answered(
+        rudder_log, capsys):
+    code, out = run(["log", str(rudder_log), "--json"], capsys)
+    payload = json.loads(out.out)
+    assert payload["longitudinal"]["verdicts"] == []
+    assert refused_metrics(payload, "longitudinal") == {"short_period"}
+    assert payload["lateral"]["verdicts"], "the Dutch roll is what makes this exit 0"
+    assert code in (EXIT_OK, EXIT_UNTRUSTWORTHY)
+    assert code != EXIT_REFUSED
 
 
 jsbsim = pytest.importorskip("jsbsim")
