@@ -59,10 +59,18 @@ def evaluate(expr: str):
 
 
 def run_web(spec: CaseSpec, steps: int, sweeps: int = SWEEPS):
+    # no warmup sweeps, python does not stage its solve
     return evaluate(
-        "(async()=>{return await window.wakelab.run("
-        f"{json.dumps(spec.to_dict())},{steps},{sweeps}"
-        ");})()"
+        "(async()=>{"
+        "const m = await import('/src/solver/gpu.ts');"
+        f"const s = await m.GpuSolver.create({json.dumps(spec.to_dict())},{steps});"
+        f"s.sorSweeps={sweeps}; s.sorWarmup={sweeps};"
+        f"const h = await s.run({steps});"
+        "const f = await Promise.all([s.field('u'), s.field('v'), s.field('p')]);"
+        "return {errors: s.errors, dt: s.dt, t: s.t, steps: s.steps,"
+        " max_div: await s.maxDivergence(), fx: h.map(x=>x.fx),"
+        " u: Array.from(f[0]), v: Array.from(f[1]), p: Array.from(f[2])};"
+        "})()"
     )
 
 
@@ -71,7 +79,7 @@ def run_web_bodies(spec: CaseSpec, steps: int, sweeps: int = SWEEPS):
         "(async()=>{"
         "const m = await import('/src/solver/gpu.ts');"
         f"const s = await m.GpuSolver.create({json.dumps(spec.to_dict())},{steps});"
-        f"s.sorSweeps={sweeps};"
+        f"s.sorSweeps={sweeps}; s.sorWarmup={sweeps};"
         f"const h = await s.run({steps});"
         "return {errors: s.errors, hRefBody: s.hRefBody,"
         " fx: h.map(x=>x.fx), fxBody: h.map(x=>x.fxBody),"
