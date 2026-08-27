@@ -9,8 +9,14 @@ description = "2D incompressible flow solver that reports validity alongside eve
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "scipy>=1.11"]
 
+[project.optional-dependencies]
+app = ["PySide6-Essentials>=6.7"]
+
+[project.scripts]
+wakelab-app = "wakelab.app.__main__:main"
+
 [tool.setuptools]
-packages = ["wakelab", "contract"]
+packages = ["wakelab", "wakelab.app", "contract"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
