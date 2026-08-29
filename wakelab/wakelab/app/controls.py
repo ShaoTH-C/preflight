@@ -42,8 +42,9 @@ class BodyItem:
     aspect: float = 1.0
 
     def to_body(self) -> Body:
+        # a circle drops its angle, or the hash changes for the same flow
         return Body(kind=self.kind, x=self.x, y=self.y, d=self.d,
-                    angle_deg=self.angle_deg,
+                    angle_deg=0.0 if self.kind == "circle" else self.angle_deg,
                     naca=self.naca if self.kind == "naca" else None,
                     aspect=self.aspect)
 
@@ -147,6 +148,9 @@ class Knob(QWidget):
         v = self.value()
         self.readout.setText(self.fmt(v))
         self.changed.emit(v)
+        # sliderReleased never fires for the wheel or the arrow keys
+        if not self.slider.isSliderDown():
+            self.released.emit()
 
     def set_value(self, v: float):
         blocked = self.slider.blockSignals(True)
@@ -235,7 +239,7 @@ class Controls(QWidget):
 
         out = _group(self._lay, "Output")
         self.t_stats = self._knob(out, "discard transient until", 0, 200, 2, self.s.t_stats,
-                                  lambda v: f"t = {v:g}", self._tstats_changed, live=self.redraw)
+                                  lambda v: f"t = {v:g}", self._tstats_changed)
         self.field = QComboBox()
         for value, label in FIELD_NAMES:
             self.field.addItem(label, value)
@@ -247,15 +251,12 @@ class Controls(QWidget):
         self.refresh_lists()
         self._paint_cost()
 
-    def _knob(self, grid: QGridLayout, label: str, lo, hi, step, value, fmt, on_change,
-              live: Signal | None = None) -> Knob:
+    def _knob(self, grid: QGridLayout, label: str, lo, hi, step, value, fmt,
+              on_change) -> Knob:
         k = Knob(lo, hi, step, value, fmt)
         _row(grid, label, k, k.readout)
         k.changed.connect(on_change)
-        if live is not None:
-            k.changed.connect(live.emit)
-        else:
-            k.released.connect(self.rebuild.emit)
+        k.released.connect(self.rebuild.emit)
         return k
 
     def _log_re(self, grid: QGridLayout) -> Knob:
@@ -334,7 +335,7 @@ class Controls(QWidget):
         for k, d in enumerate(self.s.disks):
             self.disk_host.addWidget(self._disk_card(k, d))
 
-    def _card(self, title: str, on_remove) -> tuple[QWidget, QGridLayout]:
+    def _card(self, title: str, on_remove, removable: bool) -> tuple[QWidget, QGridLayout]:
         box = QFrame()
         box.setProperty("role", "card")
         lay = QGridLayout(box)
@@ -343,14 +344,16 @@ class Controls(QWidget):
         head = QLabel(title)
         head.setProperty("role", "card-title")
         lay.addWidget(head, 0, 0, 1, 2)
-        rm = QPushButton("remove")
-        rm.setProperty("role", "small")
-        rm.clicked.connect(on_remove)
-        lay.addWidget(rm, 0, 2)
+        if removable:
+            rm = QPushButton("remove")
+            rm.setProperty("role", "small")
+            rm.clicked.connect(on_remove)
+            lay.addWidget(rm, 0, 2)
         return box, lay
 
     def _body_card(self, k: int, b: BodyItem) -> QWidget:
-        box, lay = self._card(f"body {k + 1}", lambda: self._remove_body(k))
+        box, lay = self._card(f"body {k + 1}", lambda: self._remove_body(k),
+                              len(self.s.bodies) > 1 or bool(self.s.disks))
 
         kind = QComboBox()
         for value, label in KINDS:
@@ -371,15 +374,18 @@ class Controls(QWidget):
                         lambda v: setattr(b, "x", float(v)))
         self._item_knob(lay, "y", 0, self.s.ly, 0.1, min(b.y, self.s.ly),
                         lambda v: setattr(b, "y", float(v)))
-        self._item_knob(lay, "angle", -45, 45, 1, b.angle_deg,
-                        lambda v: setattr(b, "angle_deg", float(v)), fmt=lambda v: f"{v:g}°")
+        if b.kind != "circle":
+            self._item_knob(lay, "angle", -45, 45, 1, b.angle_deg,
+                            lambda v: setattr(b, "angle_deg", float(v)),
+                            fmt=lambda v: f"{v:g}°")
         if b.kind in ("ellipse", "rect"):
             self._item_knob(lay, "width over chord", 0.05, 2, 0.05, b.aspect,
                             lambda v: setattr(b, "aspect", float(v)))
         return box
 
     def _disk_card(self, k: int, d: DiskItem) -> QWidget:
-        box, lay = self._card(f"disc {k + 1}", lambda: self._remove_disk(k))
+        box, lay = self._card(f"disc {k + 1}", lambda: self._remove_disk(k),
+                              len(self.s.disks) > 1 or bool(self.s.bodies))
         self._item_knob(lay, "thrust, momentum-theory ct", 0, CT_M_MAX, 0.05, d.ct_m,
                         lambda v: setattr(d, "ct_m", float(v)))
         self._item_knob(lay, "span", 0.2, 3, 0.1, d.span,

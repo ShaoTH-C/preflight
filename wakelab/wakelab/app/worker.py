@@ -12,7 +12,9 @@ from contract.contracts import CaseSpec, Result
 from wakelab.app import fields
 from wakelab.cases import Run
 
-BATCH = 8
+# By time, a fixed step count blocks Stop for 25 s at 1920x1280
+BATCH_MS = 120
+MIN_BATCH, MAX_BATCH = 1, 256
 
 # Seconds between full Results
 ASSESS_EVERY = 0.5
@@ -47,6 +49,7 @@ class Worker(QObject):
         self._range = fields.Range()
         self._last_assess = 0.0
         self._rate = 0.0
+        self._batch = 8
 
     @Slot(object)
     def load(self, spec: CaseSpec):
@@ -81,11 +84,14 @@ class Worker(QObject):
         if not self._running or self.run is None:
             return
         t0 = time.perf_counter()
-        more = self.run.advance(BATCH)
+        taken = self._batch
+        more = self.run.advance(taken)
         elapsed = time.perf_counter() - t0
         if elapsed > 0:
-            rate = BATCH / elapsed
+            rate = taken / elapsed
             self._rate = rate if self._rate == 0.0 else 0.8 * self._rate + 0.2 * rate
+            want = max(MIN_BATCH, min(MAX_BATCH, round(self._rate * BATCH_MS / 1000)))
+            self._batch = want
         if not more:
             self._running = False
         self.emit_frame(force_result=not more)

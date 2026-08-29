@@ -100,7 +100,7 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Save result", "wakelab.json",
                                               "JSON (*.json)")
         if path:
-            Path(path).write_text(json.dumps(result.to_dict(), indent=2), encoding="utf-8")
+            result.dump(path, self.settings.spec())
 
     def save_csv(self):
         result = self.panel.last_result
@@ -129,11 +129,9 @@ class MainWindow(QMainWindow):
 
     def redraw(self):
         self.set_field.emit(self.settings.field)
-        if self.panel.last_result is not None:
-            self.rebuild_window_only()
 
-    def rebuild_window_only(self):
-        self.rebuild()
+    def start(self):
+        self._set_running(True)
 
     def on_command(self, cmd: str):
         if cmd == "toggle":
@@ -167,9 +165,11 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "wakelab", why)
 
     def closeEvent(self, event):
+        # A QThread destroyed while running aborts the process
         self.set_running.emit(False)
         self._thread.quit()
-        self._thread.wait(2000)
+        while not self._thread.wait(2000):
+            pass
         super().closeEvent(event)
 
 

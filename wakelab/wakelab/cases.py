@@ -142,8 +142,11 @@ class Run:
             spec_hash=spec.hash(),
             solver=SolverInfo(name="wakelab", version=VERSION, backend="numpy"),
             scalars=scalars,
-            series=Series(t=self.ts, cd=self.cds, cl=self.cls, div_max=self.divs,
-                          cd_body=self.cd_body, cl_body=self.cl_body),
+            # copies, the run keeps appending
+            series=Series(t=list(self.ts), cd=list(self.cds), cl=list(self.cls),
+                          div_max=list(self.divs),
+                          cd_body=[list(b) for b in self.cd_body] if self.split else None,
+                          cl_body=[list(b) for b in self.cl_body] if self.split else None),
             validity=v,
             perf={
                 "wall_s": time.time() - self.t0,

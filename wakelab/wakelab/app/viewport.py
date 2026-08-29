@@ -13,6 +13,15 @@ GHOST = QColor(51, 51, 51, 110)
 DISC = QColor(176, 58, 46)
 
 
+# same grid as the browser
+SNAP = 0.25
+
+
+def _snap(v: float, hi: float) -> float:
+    # Outside the domain the recirculation probe reads the wrong row
+    return min(hi, max(0.0, round(v / SNAP) * SNAP))
+
+
 def _outline(body) -> np.ndarray:
     c = geometry.contour(body)
     if c is None:
@@ -144,10 +153,11 @@ class Viewport(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, e):
-        if self._drag is None:
+        if self._drag is None or e.button() != Qt.MouseButton.LeftButton:
             return
         k, self._drag = self._drag, None
         x, y = self._ghost or (0.0, 0.0)
         self._ghost = None
         self.update()
-        self.moved.emit(k, round(x, 2), round(y, 2))
+        d = self._spec.domain
+        self.moved.emit(k, _snap(x, d.lx), _snap(y, d.ly))
