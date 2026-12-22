@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from html import escape
 
 import numpy as np
 from PySide6.QtCore import QPointF, Qt
@@ -194,10 +195,10 @@ def _checks_html(checks) -> str:
     for c in checks:
         colour = STATUS_COLOUR.get(c.status, INK).name()
         measured = "" if c.measured is None else f" measured {c.measured:.4g},"
-        ref = f' <span style="color:#999">{c.ref}</span>' if c.ref else ""
+        ref = f' <span style="color:#999">{escape(c.ref)}</span>' if c.ref else ""
         out.append(
             f'<div style="margin-bottom:5px">'
             f'<b style="color:{colour}">{c.status}</b> '
-            f'<b>{c.id}</b> -{measured} against {c.threshold}<br>'
-            f'<span style="color:#555">{c.note}</span>{ref}</div>')
+            f'<b>{c.id}</b> -{measured} against {escape(c.threshold)}<br>'
+            f'<span style="color:#555">{escape(c.note)}</span>{ref}</div>')
     return "".join(out)

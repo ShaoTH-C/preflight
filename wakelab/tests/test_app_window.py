@@ -9,9 +9,11 @@ pytest.importorskip("PySide6", reason="the desktop app is an optional extra")
 # before the first QApplication
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtGui import QTextDocument  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from wakelab.app.controls import BodyItem, Controls, DiskItem, Settings  # noqa: E402
+from wakelab.app.panel import _checks_html  # noqa: E402
 from wakelab.app.viewport import _snap  # noqa: E402
 from wakelab.app.window import MainWindow  # noqa: E402
 from wakelab.cases import Run  # noqa: E402
@@ -87,3 +89,13 @@ def test_a_captured_result_stops_growing():
     r.advance(40)
     assert len(early.series.t) == n
     assert len(r.result().series.t) > n, "the run itself still advanced"
+
+
+def test_a_threshold_with_a_less_than_sign_is_still_readable(qt_app):
+    r = Run(Settings().spec(), sample_every=1)
+    r.advance(2)
+    checks = r.result().validity.checks
+    doc = QTextDocument()
+    doc.setHtml(_checks_html(checks))
+    shown = doc.toPlainText()
+    assert [c.id for c in checks if c.threshold not in shown] == []
