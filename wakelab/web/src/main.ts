@@ -360,6 +360,7 @@ function frame(): Promise<void> {
 
 async function drive() {
   let last = 0;
+  let ran = 0;
   let refreshed = 0;
   let frames = 0;
   let divergenceAt = 0;
@@ -370,10 +371,11 @@ async function drive() {
     const steps = batch;
     // more than a second is a hidden tab
     if (last > 0 && started - last < 1000) {
-      const rate = (steps / (started - last)) * 1000;
+      const rate = (ran / (started - last)) * 1000;
       stepsPerSecond = stepsPerSecond === 0 ? rate : 0.9 * stepsPerSecond + 0.1 * rate;
     }
     last = started;
+    ran = steps;
     const before = active.solver.steps;
     try {
       const samples = await active.solver.run(steps);
