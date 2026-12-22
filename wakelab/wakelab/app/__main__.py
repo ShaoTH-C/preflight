@@ -1,9 +1,4 @@
-"""`python -m wakelab.app`.
-
-Starts paused, the way the page does: a run costs CPU and the first thing most
-people want to change is the geometry. `--run` starts it going, which is the
-page's `?run=1`.
-"""
+"""The wakelab window. Starts paused, --run starts it going."""
 
 from __future__ import annotations
 
