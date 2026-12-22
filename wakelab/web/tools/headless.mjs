@@ -34,7 +34,7 @@ const chrome = spawn(CHROME, [
   '--remote-debugging-port=0',
   `--user-data-dir=${profile}`,
   'about:blank',
-], { stdio: 'ignore' });
+], { stdio: 'ignore', detached: process.platform !== 'win32' });
 
 let cleaned = false;
 const cleanup = () => {

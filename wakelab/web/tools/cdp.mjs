@@ -18,7 +18,7 @@ export async function open(url, { width = 1600, height = 1100 } = {}) {
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
     'about:blank',
-  ], { stdio: 'ignore' });
+  ], { stdio: 'ignore', detached: process.platform !== 'win32' });
 
   let cleaned = false;
   const close = () => {
