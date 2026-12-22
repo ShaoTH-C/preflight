@@ -304,13 +304,3 @@ def linearize_lateral(model: str, altitude_ft: float, kcas: float, gamma_deg: fl
         phi_dot_row_error=float(abs(A[3, 1] - 1.0)),
         augmented=aug, notes=notes,
     )
-
-
-def richardson_check(model: str, altitude_ft: float, kcas: float,
-                     scales=(4.0, 2.0, 1.0, 0.5, 0.25)) -> dict:
-    out = {}
-    for s in scales:
-        out[s] = linearize(model, altitude_ft, kcas, step_scale=s).sys.A
-    ref = out[min(scales)]
-    spread = {s: float(np.max(np.abs(out[s] - ref))) for s in scales}
-    return {"A_by_scale": out, "max_abs_diff_vs_finest": spread}

@@ -763,11 +763,9 @@ def fit_dutch_roll(log: FlightLog, band_s: tuple[float, float] = DUTCH_ROLL_BAND
                    n_boot: int = 40, seed: int = 0) -> ModalFit | Unavailable:
     metric = "dutch_roll"
     fix = ("fly one rudder doublet at cruise and leave the sticks alone for about 20 s "
-           "afterwards, or find a gusty leg with the sticks centred. 8-10 s does not work and "
-           "this text used to ask for it: `quiet_ringing_segments` smooths stick activity over "
-           "a 4 s window before deciding the sticks are still, then needs 6 s of continuous "
-           "ringing on top of that, so a 14 s hold yields ~5 s of usable window and nothing "
-           "survives")
+           "afterwards, or find a gusty leg with the sticks centred. 10 s is too short: stick "
+           "activity is smoothed over a 4 s window first, and the fit needs 6 s of ringing "
+           "after that")
     if _channel(log, "IMU", "GyrZ") is None:
         return Unavailable(metric, "IMU.GyrZ (yaw rate) not present in this log",
                            "enable IMU logging", Tier.PASSIVE)
