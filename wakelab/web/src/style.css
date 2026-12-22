@@ -81,7 +81,7 @@ select, textarea {
   padding: 4px 6px;
 }
 
-#lang { border: 0; background: none; color: var(--blue); padding: 0; }
+#lang { margin-left: auto; border: 0; background: none; color: var(--blue); padding: 0; }
 
 main {
   display: grid;
@@ -292,7 +292,6 @@ button.add { margin-top: 4px; }
   header, main, #fatal { padding-left: 16px; padding-right: 16px; }
   header { flex-wrap: wrap; gap: 4px 16px; }
   .lede { flex-basis: 100%; order: 3; }
-  #lang { margin-left: auto; }
 
   main {
     grid-template-columns: minmax(0, 1fr);
