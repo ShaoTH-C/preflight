@@ -1,4 +1,5 @@
 .claude/
+_scratch/
 __pycache__/
 *.log
 .DS_Store
