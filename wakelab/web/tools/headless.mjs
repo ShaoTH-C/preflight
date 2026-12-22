@@ -24,7 +24,6 @@ if (!url || !expression) {
 }
 
 const profile = mkdtempSync(join(tmpdir(), 'wakelab-cdp-'));
-// port 0, chrome writes the real one to DevToolsActivePort
 const chrome = spawn(CHROME, [
   '--headless=new',
   '--disable-gpu-sandbox',

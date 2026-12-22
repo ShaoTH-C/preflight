@@ -698,7 +698,7 @@ def test_a_selig_trailing_edge_is_not_mistaken_for_a_lednicer_header():
     ("012", None),
     ("230120", None),
     ("0012 0012", None),
-    ("2400", None),      # zero thickness
+    ("2400", None),
     ("26012", None),
     ("naca 2412 modified", None),
 ])

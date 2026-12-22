@@ -174,8 +174,6 @@ window.__status = () => {
                running: s.dataset.running }
            : { text: 'no #status element', error: '?' };
 };
-// wakelabReady goes true as soon as a solver exists, which is before the first
-// readback has repainted the panel, so "building" can still be on screen after it
 window.__ready = async () => {
   for (let i = 0; i < 1200; i++) {
     if (window.wakelabReady) return true;
@@ -186,7 +184,7 @@ window.__ready = async () => {
 window.__settle = async () => {
   for (let i = 0; i < 1200; i++) {
     const s = window.__status();
-    if (s.steps !== '' || s.error === '1') break; // no step count: still building
+    if (s.steps !== '' || s.error === '1') break; // empty while it still builds
     await window.__wait(100);
   }
   return window.__status();

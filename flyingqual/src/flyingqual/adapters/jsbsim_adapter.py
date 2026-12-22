@@ -257,7 +257,7 @@ def linearize_lateral(model: str, altitude_ft: float, kcas: float, gamma_deg: fl
         xm[j] -= h
         ap, fp, _ = _evaluate_lateral(fdm, xl0, xp, u0, alt0, integrate_step)
         am, fm, _ = _evaluate_lateral(fdm, xl0, xm, u0, alt0, integrate_step)
-        dx = ap[j] - am[j]                       # achieved, can differ from the commanded 2h
+        dx = ap[j] - am[j]
         if abs(dx) < 1e-12:
             raise RuntimeError(
                 f"perturbing {LATERAL_AXES[j][0]} did not move the state; "

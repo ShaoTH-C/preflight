@@ -35,9 +35,7 @@ try {
     for (const delay of DELAYS) {
       for (let rep = 0; rep < REPS; rep++) {
         const r = await page.evaluate(`(async () => {
-          // reset clears any earlier failure; toggle() refuses to run while one
-          // stands. It also carries on running if the last arm left it that way,
-          // and every arm starts from a paused page.
+          // toggle does nothing after a failure
           window.__click("reset");
           await window.__wait(60);
           await window.__ready();

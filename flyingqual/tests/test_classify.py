@@ -228,7 +228,7 @@ def test_the_correlation_model_moves_the_probabilities_but_not_the_verdict():
     assert p1[0] < p1[-1] - 0.03, f"the correlation model should matter, got {p1}"
 
 
-def test_the_probability_the_correlation_choice_costs_is_the_number_in_the_docstring():
+def test_what_the_choice_of_correlation_costs():
     pt = (0.26, np.log10(0.5))
 
     def p_of(correlation):

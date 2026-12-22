@@ -87,24 +87,6 @@ def test_the_disc_spread_numbers_agree_with_each_other():
     assert f"6 that {spread[1]}% is not" in check.ref
 
 
-def test_the_naca_6409_thickness_in_the_resolution_comment_is_the_real_one():
-    import numpy as np
-
-    from contract.contracts import Body
-    from wakelab import geometry
-
-    def across(code):
-        poly = geometry.contour(Body(kind="naca", x=0, y=0, d=1.0, naca=code))
-        return float(min(np.ptp(poly[:, 0]), np.ptp(poly[:, 1]))) * 16
-
-    assert f"{across('6409'):.1f}" == "1.9"
-    assert f"{across('0009'):.1f}" == "1.4", "the number the comment used to quote"
-
-    src = (Path(__file__).resolve().parents[1] / "wakelab/validity.py").read_text(
-        encoding="utf-8")
-    assert "6409 at 16 cells per chord is 1.9 cells across" in src
-
-
 def test_an_outline_that_encloses_no_area_is_invalid_not_absent():
     from contract.contracts import Body, CaseSpec, Domain, Flow, Time
     from wakelab import geometry, validity

@@ -51,7 +51,7 @@ def test_a_nearly_critically_damped_short_period_is_where_it_breaks_down():
         "a barely-ringing doublet has to widen the bar, not just shift the estimate")
 
 
-def test_the_equation_error_table_in_the_module_docstring_reproduces():
+def test_equation_error_bias_grows_with_the_rate():
     bias = {}
     for rate in (10.0, 25.0, 50.0, 100.0):
         got = [_equation_error_omega_n(resample(flight(rate=rate, seed=s), rate))

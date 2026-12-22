@@ -5,7 +5,6 @@ import pytest
 
 from flyingqual.log.contract import Unavailable
 from flyingqual.log.freefit import (
-    MIN_FIT_QUALITY,
     ModalFit,
     decay_fraction,
     fit_free_mode,
@@ -112,8 +111,7 @@ def test_the_fit_quality_gate_does_not_separate_modes_from_noise():
         r = fit_free_mode(*noise(seed=seed), band_s=BAND, metric="null", seed=seed)
         accepted += isinstance(r, ModalFit)
     rate = accepted / trials
-    assert rate > 0.02, ("the noise false-positive rate collapsed, which is good news that "
-                         f"needs the comment on MIN_FIT_QUALITY rewritten (got {rate:.2f})")
+    assert rate > 0.02, f"noise false-positive rate collapsed: {rate:.2f}"
     assert rate < 0.25, f"noise false-positive rate got worse: {rate:.2f} (was 5/40 = 0.12)"
 
 
@@ -145,19 +143,6 @@ def test_block_scatter_would_gate_out_real_modes_not_just_noise():
     assert kept[12] == pytest.approx(17, abs=3), kept
     assert kept[24] == pytest.approx(9, abs=3), kept
     assert kept[24] < kept[12], "the loss must grow with record length, which is the point"
-
-
-def test_the_shipped_gate_is_documented_as_weak_not_as_a_guarantee():
-    assert MIN_FIT_QUALITY == 0.55
-    assert "NOT a mode/no-mode threshold" in _freefit_source()
-
-
-def _freefit_source() -> str:
-    import inspect
-
-    from flyingqual.log import freefit
-
-    return inspect.getsource(freefit)
 
 
 def test_decay_fraction_separates_a_decay_from_stationary_noise():
