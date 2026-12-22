@@ -130,7 +130,7 @@ class Run:
             leak_max=leak,
             leak_mean=leak_mean,
             area_raster=s.raster_area,
-            area_nominal=geometry.nominal_area(spec.body) if spec.body else None,
+            area_nominal=sum(map(geometry.nominal_area, spec.bodies)) if spec.body else None,
             cycles=stats.get("_cycles", 0.0),
             peak_fraction=stats.get("_peak_fraction", 0.0),
             steady=steady,

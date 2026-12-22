@@ -99,6 +99,15 @@ def test_the_result_carries_a_series_and_a_summary_per_body():
         assert b.cd_mean is not None and b.cl_rms is not None
 
 
+def test_the_geometry_check_adds_up_every_body():
+    def area_error(extra=None):
+        checks = wakelab.run(short(extra)).validity.checks
+        return next(c.measured for c in checks if c.id == "geometry")
+
+    copy = wakelab.Body(kind="circle", x=9.0, y=NY * H / 2, d=1.0)
+    assert area_error([copy]) == pytest.approx(area_error(), rel=1e-9)
+
+
 def test_one_body_reports_no_per_body_anything():
     r = wakelab.run(short())
     assert r.series.cd_body is None and r.series.cl_body is None
