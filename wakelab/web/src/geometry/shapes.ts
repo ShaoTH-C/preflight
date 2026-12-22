@@ -243,17 +243,24 @@ export function sdf(body: Body, x: number, y: number, poly?: number[][] | null):
   return polygonSdf(dx, dy, poly ?? contour(body)!) * body.d;
 }
 
+export function reach(body: Body, poly: number[][] | null): number {
+  if (!poly || (body.kind !== 'naca' && body.kind !== 'polygon')) return Infinity;
+  return body.d * poly.reduce((r, [x, y]) => Math.max(r, Math.hypot(x, y)), 0);
+}
+
 export function volumeFraction(
   body: Body | Body[], xs: Float64Array | number[], ys: Float64Array | number[], h: number,
 ): Float32Array {
   // not the sum of fractions, that goes past 1 where bodies touch
   const list = Array.isArray(body) ? body : [body];
   const polys = list.map((b) => contour(b));
+  const reaches = list.map((b, k) => reach(b, polys[k]));
   const out = new Float32Array(xs.length * ys.length);
   for (let i = 0; i < xs.length; i++) {
     for (let j = 0; j < ys.length; j++) {
       let phi = Infinity;
       for (let k = 0; k < list.length; k++) {
+        if ((xs[i] - list[k].x) ** 2 + (ys[j] - list[k].y) ** 2 > (reaches[k] + h) ** 2) continue;
         phi = Math.min(phi, sdf(list[k], xs[i], ys[j], polys[k]));
       }
       out[i * ys.length + j] = Math.min(1, Math.max(0, 0.5 - phi / h));

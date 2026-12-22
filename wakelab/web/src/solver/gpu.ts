@@ -1,6 +1,6 @@
 import type { Body, CaseSpec } from '@contract';
 import { bodies, cellSize, lRef, nu as specNu } from '@contract';
-import { axis, contour, referenceLength, sdf, volumeFraction } from '../geometry/shapes';
+import { axis, contour, reach, referenceLength, sdf, volumeFraction } from '../geometry/shapes';
 import { diskSources } from './disc';
 import kernels from './kernels.wgsl?raw';
 
@@ -23,12 +23,16 @@ export interface StepSample {
 // Same rule as _owner in wakelab/solver.py
 function owner(all: Body[], xs: Float64Array, ys: Float64Array): Float32Array {
   const polys = all.map((b) => contour(b));
+  const reaches = all.map((b, k) => reach(b, polys[k]));
   const out = new Float32Array(xs.length * ys.length);
   for (let i = 0; i < xs.length; i++) {
     for (let j = 0; j < ys.length; j++) {
       let best = Infinity;
       let which = 0;
       for (let k = 0; k < all.length; k++) {
+        // too far to win
+        const far = Math.max(0, best + reaches[k] + 1e-9);
+        if ((xs[i] - all[k].x) ** 2 + (ys[j] - all[k].y) ** 2 > far * far) continue;
         const phi = sdf(all[k], xs[i], ys[j], polys[k]);
         if (phi < best) {
           best = phi;
