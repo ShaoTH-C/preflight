@@ -7,14 +7,16 @@ from scipy.optimize import least_squares
 
 from .contract import MIN_SEGMENTS_FOR_SIGMA, Tier, Unavailable
 from .freefit import Estimate, resample_uniform
+from .resample import PWM_RANGE, STUCK_CHANNEL_TRAVEL, stick_units
 from .synth import FlightLog
 
-PWM_RANGE = (1000.0, 2000.0)
-NORMALISED_LIMIT = 1.0
+THROTTLE_RANGE = {"pwm_us": PWM_RANGE, "normalised": (0.0, 1.0), "centideg": (0.0, 100.0)}
+
+# share of the log's top airspeed. parked, three ArduPilot SITL logs hold the
+# elevator on its stop 41-47% of the time, against 0.4% in the air
+AIRBORNE_SHARE = 0.4
 
 SATURATION_MARGIN = 0.02
-
-STUCK_CHANNEL_TRAVEL = 1e-6
 
 TRIM_MAX_Q_DEG_S = 2.0
 TRIM_MAX_ROLL_DEG = 8.0
@@ -57,7 +59,7 @@ class TrimCurve:
     _v0: float = 0.0
 
     def __repr__(self) -> str:
-        return (f"TrimCurve(d(elev)/dV = {self.slope!r} per m/s, scatter={self.scatter:.4g}, "
+        return (f"TrimCurve(d(elev)/dV = {self.slope!r}, scatter={self.scatter:.4g}, "
                 f"V {self.airspeed_range[0]:.1f}-{self.airspeed_range[1]:.1f} m/s, "
                 f"R2={self.r_squared:.2f}, n={self.n_points})")
 
@@ -124,19 +126,19 @@ def _channel(log: FlightLog, chan: str, fieldname: str):
     return np.asarray(c.t, float), np.asarray(c.data[fieldname], float)
 
 
-def _detect_units(values: np.ndarray) -> tuple[str, tuple[float, float]] | None:
-    # a stuck channel looks like either scale
-    finite = values[np.isfinite(values)]
-    if len(finite) < 2:
-        return None
-    lo, hi = float(np.min(finite)), float(np.max(finite))
-    if hi - lo < STUCK_CHANNEL_TRAVEL * max(1.0, abs(hi)):
-        return None
-    if lo >= 700.0 and hi <= 2300.0 and hi > 100.0:
-        return "pwm_us", PWM_RANGE
-    if max(abs(lo), abs(hi)) <= 1.5:
-        return "normalised", (-NORMALISED_LIMIT, NORMALISED_LIMIT)
-    return None
+def _surface_units(log: FlightLog) -> tuple[str, tuple[float, float]] | None:
+    # one scale for all surfaces, a surface stuck on its stop has none of its own
+    data = log.channels["AETR"].data
+    cols = [np.asarray(data[n], float) for n in ("Ail", "Elev", "Rudd") if n in data]
+    return stick_units(np.concatenate(cols)) if cols else None
+
+
+def _airborne(log: FlightLog, t: np.ndarray) -> np.ndarray:
+    v = _channel(log, "CTUN", "As")
+    if v is None or not np.any(np.isfinite(v[1])):
+        return np.ones(len(t), dtype=bool)
+    slow = AIRBORNE_SHARE * float(np.nanpercentile(v[1], 98))
+    return ~(np.interp(t, *v) < slow)
 
 
 def _accel_scale(log: FlightLog) -> tuple[float, str] | None:
@@ -212,12 +214,12 @@ def trim_vs_airspeed(log: FlightLog, min_span_ms: float = 3.0,
     if v is None or e is None:
         return Unavailable(metric, "need CTUN.As (airspeed) and AETR.Elev, one is missing",
                            "enable CTUN and AETR logging", Tier.PASSIVE)
-    units = _detect_units(e[np.isfinite(e)])
+    units = _surface_units(log)
     unit_name = units[0] if units else "unknown"
 
     q = _on_grid(log, grid, "IMU", "GyrY")
     roll = _on_grid(log, grid, "ATT", "Roll")
-    ok = np.isfinite(v) & np.isfinite(e)
+    ok = np.isfinite(v) & np.isfinite(e) & _airborne(log, grid)
     if q is not None:
         ok &= np.isfinite(q) & (np.abs(np.degrees(q)) < TRIM_MAX_Q_DEG_S)
     if roll is not None:
@@ -284,7 +286,6 @@ def trim_vs_airspeed(log: FlightLog, min_span_ms: float = 3.0,
 
 def saturation_stats(log: FlightLog,
                      margin: float = SATURATION_MARGIN) -> SaturationStats | Unavailable:
-    # one scale for all surfaces, a surface stuck on its stop has none of its own
     metric = "saturation"
     ch = log.channels.get("AETR")
     if ch is None:
@@ -292,14 +293,12 @@ def saturation_stats(log: FlightLog,
                            "enable AETR logging", Tier.PASSIVE)
 
     surfaces = [n for n in ("Ail", "Elev", "Rudd", "Thr") if n in ch.data]
-    pooled = np.concatenate([np.asarray(ch.data[n], float) for n in surfaces]) \
-        if surfaces else np.array([])
-    shared = _detect_units(pooled)
+    shared = _surface_units(log)
     if shared is None:
         return Unavailable(
             metric,
-            "the AETR surface columns have no recognisable scale: they are neither PWM "
-            "microseconds nor normalised, or nothing on them ever moved",
+            "the AETR surface columns have no recognisable scale: they are not +-4500, PWM "
+            "microseconds or -1..1, or nothing on them ever moved",
             "check the log's control channels are being written and that at least one "
             "surface moved during the flight", Tier.PASSIVE)
 
@@ -308,19 +307,21 @@ def saturation_stats(log: FlightLog,
     counts: dict[str, int] = {}
     notes: list[str] = []
     unit_name = shared[0]
+    air = _airborne(log, np.asarray(ch.t, float))
+    if not air.all():
+        notes.append(f"{100 * np.mean(~air):.0f}% of the log is on the ground and left out")
     for name in surfaces:
-        vals = np.asarray(ch.data[name], float)
+        vals = np.asarray(ch.data[name], float)[air]
         vals = vals[np.isfinite(vals)]
         if len(vals) < 10:
             notes.append(f"{name}: fewer than 10 finite samples, skipped")
             continue
-        lo, hi = shared[1]
+        lo, hi = THROTTLE_RANGE[unit_name] if name == "Thr" else shared[1]
+        if name == "Thr" and np.max(vals) > 1.5 * hi:
+            notes.append("Thr: not on the same scale as the surfaces, skipped")
+            continue
         if float(np.max(vals) - np.min(vals)) < STUCK_CHANNEL_TRAVEL * max(1.0, abs(hi)):
-            notes.append(f"{name}: never moved ({vals[0]:.4g} throughout), so it is either "
-                         "unused or stuck; the saturation rate below is still measured "
-                         "against the shared scale")
-        if name == "Thr" and unit_name == "normalised":
-            lo = 0.0
+            notes.append(f"{name}: never moved ({vals[0]:.4g} throughout), unused or stuck")
         band = (hi - lo) * margin
         k = int(np.count_nonzero((vals <= lo + band) | (vals >= hi - band)))
         n = len(vals)
@@ -371,7 +372,7 @@ def tracking_error(log: FlightLog, axis: str = "pitch",
                            "no commanded attitude to compare against",
                            fix, Tier.PASSIVE)
 
-    ok = np.isfinite(actual) & np.isfinite(demand)
+    ok = np.isfinite(actual) & np.isfinite(demand) & _airborne(log, grid)
     if ok.sum() < 20:
         return Unavailable(metric, f"only {int(ok.sum())} overlapping samples", fix,
                            Tier.PASSIVE)

@@ -31,9 +31,31 @@ SIGNAL_MAP: dict[str, tuple[str, str, str]] = {
 
 REQUIRED_CHANNELS = ("ATT", "IMU", "AETR")
 
-# +-4500 on some ArduPilot builds, -1..1 on others, and the log does not say
+# ArduPlane's AETR runs to +-4500
 STICK_FULL_SCALE = 4500.0
 STICK_NORMALISED_MAX = 10.0
+NORMALISED_LIMIT = 1.0
+PWM_RANGE = (1000.0, 2000.0)
+STUCK_CHANNEL_TRAVEL = 1e-6
+
+
+def stick_units(values: np.ndarray) -> tuple[str, tuple[float, float]] | None:
+    # a stuck channel looks like either scale
+    finite = values[np.isfinite(values)]
+    if len(finite) < 2:
+        return None
+    lo, hi = float(np.min(finite)), float(np.max(finite))
+    if hi - lo < STUCK_CHANNEL_TRAVEL * max(1.0, abs(hi)):
+        return None
+    if lo >= 700.0 and hi <= 2300.0 and hi > 100.0:
+        return "pwm_us", PWM_RANGE
+    peak = max(abs(lo), abs(hi))
+    if peak <= 1.5:
+        return "normalised", (-NORMALISED_LIMIT, NORMALISED_LIMIT)
+    # PWM is never negative or above 2300
+    if 100.0 < peak <= 1.02 * STICK_FULL_SCALE and (lo < 0.0 or hi > 2300.0):
+        return "centideg", (-STICK_FULL_SCALE, STICK_FULL_SCALE)
+    return None
 
 
 def _convert(x: np.ndarray, how: str) -> tuple[np.ndarray, str]:
@@ -44,9 +66,10 @@ def _convert(x: np.ndarray, how: str) -> tuple[np.ndarray, str]:
     if how == "stick":
         peak = float(np.max(np.abs(x))) if x.size else 0.0
         if peak > STICK_NORMALISED_MAX:
-            return x / STICK_FULL_SCALE, (
+            units = stick_units(x)
+            return x / STICK_FULL_SCALE, "" if units and units[0] == "centideg" else (
                 f"stick column peaks at {peak:.0f}, read as centi-degrees and divided by "
-                f"{STICK_FULL_SCALE:.0f}; check this if your build logs normalised sticks"
+                f"{STICK_FULL_SCALE:.0f}; check this if the log is not from ArduPlane"
             )
         return x, ""
     return x, ""

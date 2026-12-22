@@ -7,7 +7,6 @@ from flyingqual.log.contract import Unavailable
 from flyingqual.log.passive import (
     _accel_scale,
     _block_average,
-    _detect_units,
     _wilson,
     detect_turn_entries,
     fit_roll_mode,
@@ -16,6 +15,8 @@ from flyingqual.log.passive import (
     trim_vs_airspeed,
     turn_coordination,
 )
+from flyingqual.log.read import from_columns
+from flyingqual.log.resample import resample, stick_units
 from flyingqual.log.synth import planted_longitudinal, synth_log
 
 
@@ -29,9 +30,11 @@ def flown():
     (np.linspace(1480.0, 1520.0, 500), "pwm_us"),
     (np.linspace(-0.8, 0.8, 500), "normalised"),
     (np.linspace(-1.4, 1.4, 500), "normalised"),
+    (np.linspace(-1800.0, 4500.0, 500), "centideg"),
+    (np.linspace(200.0, 4500.0, 500), "centideg"),
 ])
 def test_units_are_detected_from_the_data(values, expected):
-    got = _detect_units(values)
+    got = stick_units(values)
     assert got is not None and got[0] == expected
 
 
@@ -40,16 +43,17 @@ def test_units_are_detected_from_the_data(values, expected):
     np.zeros(500),
     np.linspace(5.0, 95.0, 500),        # percent
     np.linspace(-30.0, 30.0, 500),      # degrees
+    np.r_[0.0, np.linspace(1100.0, 1900.0, 499)],
     np.array([1500.0]),
     np.array([]),
 ])
 def test_a_channel_whose_units_cannot_be_established_is_refused(values):
-    assert _detect_units(values) is None
+    assert stick_units(values) is None
 
 
 def test_nans_do_not_defeat_unit_detection():
     values = np.r_[np.linspace(1100.0, 1900.0, 499), np.nan]
-    assert _detect_units(values)[0] == "pwm_us"
+    assert stick_units(values)[0] == "pwm_us"
 
 
 def _wilson_reference(k, n, z=1.96):
@@ -193,6 +197,64 @@ def test_saturation_reports_a_surface_that_really_is_on_its_stop():
     assert out.per_surface["Ail"].value < 0.1
     worst = out.worst()
     assert worst is not None and worst[0] == "Elev"
+
+
+@pytest.fixture
+def arduplane():
+    # a minute parked with the elevator on its stop, then three steady legs
+    t = np.arange(0.0, 240.0, 0.1)
+    parked = t < 60.0
+    v = np.select([parked, t < 120.0, t < 180.0], [0.0, 16.0, 20.0], 25.0)
+    noise = np.random.default_rng(3).normal(0.0, 10.0, len(t))
+    pitch = 5.0 * np.sin(0.5 * t)
+    return from_columns({
+        "ATT": (t, {"Roll": np.zeros_like(t), "Pitch": pitch,
+                    "DesPitch": pitch + np.where(parked, 9.0, 2.0)}),
+        "IMU": (t, {"GyrY": np.zeros_like(t)}),
+        "CTUN": (t, {"As": v}),
+        "AETR": (t, {"Ail": 300.0 * np.sin(t),
+                     "Elev": np.where(parked, 4500.0, 900.0 - 50.0 * (v - 20.0) + noise),
+                     "Rudd": np.zeros_like(t),
+                     "Thr": np.where(parked, 0.0, 55.0)}),
+    })
+
+
+def test_the_trim_curve_ignores_the_time_on_the_ground(arduplane):
+    out = trim_vs_airspeed(arduplane)
+    assert out.units == "centideg"
+    assert out.airspeed_range == pytest.approx((16.0, 25.0))
+    assert out.slope.value == pytest.approx(-50.0, abs=1.0)
+    assert out.r_squared > 0.99
+
+
+def test_saturation_counts_flight_time_on_the_arduplane_scale(arduplane):
+    aetr = arduplane.channels["AETR"]
+    aetr.data["Rudd"] = np.where(aetr.t >= 222.0, -4500.0, 0.0)
+    aetr.data["Thr"] = np.where(aetr.t >= 204.0, 100.0, aetr.data["Thr"])
+    out = saturation_stats(arduplane)
+    assert out.units == "centideg"
+    assert out.limits["Thr"] == (0.0, 100.0)
+    assert {k: round(e.value, 3) for k, e in out.per_surface.items()} == {
+        "Ail": 0.0, "Elev": 0.0, "Rudd": 0.1, "Thr": 0.2}
+    assert "25% of the log is on the ground and left out" in out.notes
+
+
+def test_a_throttle_on_another_scale_is_skipped(flown):
+    log = synth_log(planted_longitudinal(), duration_s=60.0, seed=2)
+    log.channels["AETR"].data["Thr"] = np.full(len(log.channels["AETR"].t), 60.0)
+    out = saturation_stats(log)
+    assert out.units == "normalised" and "Thr" not in out.per_surface
+
+
+def test_tracking_ignores_the_time_on_the_ground(arduplane):
+    assert tracking_error(arduplane).rms.value == pytest.approx(2.0, abs=0.01)
+
+
+def test_the_arduplane_scale_is_known_and_other_scales_are_questioned(arduplane):
+    assert not [n for n in resample(arduplane).notes if "stick" in n]
+    aetr = arduplane.channels["AETR"]
+    aetr.data["Elev"] = 1500.0 + aetr.data["Elev"] / 9.0
+    assert [n for n in resample(arduplane).notes if "not from ArduPlane" in n]
 
 
 def test_an_empty_log_refuses_everywhere_rather_than_raising():
