@@ -31,6 +31,9 @@ export interface Chi {
 
 export type FieldName = 'vorticity' | 'speed' | 'pressure';
 
+// fraction of the peak where the colours end, same number in render.wgsl
+export const VORTICITY_SPAN = 0.35;
+
 const FIELD_CODE: Record<FieldName, number> = { vorticity: 0, speed: 1, pressure: 2 };
 
 export interface Stats {

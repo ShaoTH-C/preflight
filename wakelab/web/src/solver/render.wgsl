@@ -157,7 +157,10 @@ fn discInk(k: Disc, wx: f32, wy: f32, px: f32, grow: f32) -> f32 {
   return clamp(ink, 0.0, 1.0);
 }
 
+// device pixels per cell, above this cells are drawn flat with the grid on top
 const GRID_MIN_PX = 16.0;
+// same as VORTICITY_SPAN in render.ts
+const VORTICITY_SPAN = 0.35;
 const GRID_INK = 0.12;
 
 fn gridCoverage(wx: f32, wy: f32, pxPerCell: f32) -> f32 {
@@ -165,6 +168,18 @@ fn gridCoverage(wx: f32, wy: f32, pxPerCell: f32) -> f32 {
   let fy = fract(wy / V.h);
   let near = min(min(fx, 1.0 - fx), min(fy, 1.0 - fy)) * pxPerCell;
   return 1.0 - smoothstep(0.0, 1.0, near);
+}
+
+fn smoothField(wx: f32, wy: f32) -> f32 {
+  let gx = clamp(wx / V.h - 0.5, 0.0, f32(V.nx) - 1.0);
+  let gy = clamp(wy / V.h - 0.5, 0.0, f32(V.ny) - 1.0);
+  let i0 = i32(gx);
+  let j0 = i32(gy);
+  let i1 = min(i0 + 1, i32(V.nx) - 1);
+  let j1 = min(j0 + 1, i32(V.ny) - 1);
+  let a = mix(sampleField(i0, j0), sampleField(i1, j0), fract(gx));
+  let b = mix(sampleField(i0, j1), sampleField(i1, j1), fract(gx));
+  return mix(a, b, fract(gy));
 }
 
 @vertex
@@ -191,15 +206,20 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     return vec4f(0.0);
   }
 
-  let i = clamp(i32(wx / V.h), 0, i32(V.nx) - 1);
-  let j = clamp(i32(wy / V.h), 0, i32(V.ny) - 1);
-  let value = sampleField(i, j);
-  let r = max(range[0], 1e-9);
+  let pxPerCell = V.h * V.scale;
+  let blocks = pxPerCell >= GRID_MIN_PX;
+  var value = 0.0;
+  if (blocks) {
+    value = sampleField(clamp(i32(wx / V.h), 0, i32(V.nx) - 1),
+                        clamp(i32(wy / V.h), 0, i32(V.ny) - 1));
+  } else {
+    value = smoothField(wx, wy);
+  }
+  var r = max(range[0], 1e-9);
+  if (V.field == 0u) { r = VORTICITY_SPAN * r; }
   var rgb = diverging(value / r);
   if (V.field == 1u) { rgb = sequential(value / r); }
-
-  let pxPerCell = V.h * V.scale;
-  if (pxPerCell >= GRID_MIN_PX) {
+  if (blocks) {
     rgb = mix(rgb, RULE, GRID_INK * gridCoverage(wx, wy, pxPerCell));
   }
 
