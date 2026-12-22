@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from flyingqual.cli import EXIT_BAD_USAGE, EXIT_OK, EXIT_REFUSED, EXIT_UNTRUSTWORTHY, main
+from flyingqual.log.read import from_columns
 from flyingqual.log.synth import (
     planted_lateral,
     planted_longitudinal,
@@ -127,6 +128,26 @@ def test_log_text_output_names_the_fix_when_it_refuses(tmp_path, capsys):
     code, out = run(["log", str(path)], capsys)
     assert code == EXIT_REFUSED
     assert "REFUSED" in out.out and "fix:" in out.out
+
+
+def test_a_flight_without_manoeuvres_still_gets_trim_saturation_and_tracking(tmp_path, capsys):
+    t = np.arange(0.0, 90.0, 0.1)
+    v = np.where(t < 45.0, 16.0, 24.0)
+    log = from_columns({
+        "ATT": (t, {"Roll": 0.0 * t, "Pitch": np.sin(t), "DesPitch": np.sin(t) + 1.5}),
+        "IMU": (t, {"GyrY": 0.0 * t}),
+        "CTUN": (t, {"As": v}),
+        "AETR": (t, {"Ail": 500.0 * np.sin(t), "Elev": 800.0 - 40.0 * v}),
+    })
+    path = write_dataflash_text(log, tmp_path / "f.log")
+    code, out = run(["log", str(path), "--json"], capsys)
+    assert code == EXIT_REFUSED
+    flight = json.loads(out.out)["whole_flight"]
+    assert flight["trim"]["slope"] == pytest.approx(-40.0, abs=0.1)
+    assert flight["on_the_stops"] == {"Ail": 0.0, "Elev": 0.0}
+    assert flight["tracking_rms_deg"] == {"pitch": pytest.approx(1.5, abs=0.01)}
+    _, out = run(["log", str(path)], capsys)
+    assert "elevator trim: -40 " in out.out and "on the stops" in out.out
 
 
 def test_log_reports_a_bad_column_mapping_as_usage(tmp_path, capsys):

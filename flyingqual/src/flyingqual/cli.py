@@ -400,6 +400,57 @@ def _log_lateral(log, args: argparse.Namespace) -> dict:
     return b
 
 
+def _log_whole_flight(log) -> dict:
+    from .log.contract import Unavailable
+    from .log.passive import saturation_stats, tracking_error, trim_vs_airspeed
+
+    notes: list[str] = []
+    b: dict = {"notes": notes}
+    trim = trim_vs_airspeed(log)
+    if isinstance(trim, Unavailable):
+        notes.append(f"no trim curve: {trim.reason}")
+    else:
+        b["trim"] = {"slope": trim.slope.value, "sigma": trim.slope.sigma,
+                     "unit": trim.slope.unit, "airspeed_ms": list(trim.airspeed_range),
+                     "r_squared": trim.r_squared}
+        notes.extend(trim.notes)
+
+    sat = saturation_stats(log)
+    if isinstance(sat, Unavailable):
+        notes.append(f"no surface saturation: {sat.reason}")
+    else:
+        b["on_the_stops"] = {k: e.value for k, e in sat.per_surface.items()}
+        notes.extend(sat.notes)
+
+    tracking = {}
+    for axis in ("pitch", "roll"):
+        tr = tracking_error(log, axis=axis)
+        if isinstance(tr, Unavailable):
+            notes.append(f"no {axis} tracking: {tr.reason}")
+        else:
+            tracking[axis] = tr.rms.value
+    if tracking:
+        b["tracking_rms_deg"] = tracking
+    return b
+
+
+def _print_log_whole_flight(b: dict) -> None:
+    print("\nwhole flight")
+    if "trim" in b:
+        t = b["trim"]
+        lo, hi = t["airspeed_ms"]
+        print(f"  elevator trim: {t['slope']:.4g} +/- {t['sigma']:.2g} {t['unit']} "
+              f"from {lo:.0f} to {hi:.0f} m/s, R2 {t['r_squared']:.2f}")
+    if "on_the_stops" in b:
+        print("  on the stops : " + ", ".join(
+            f"{k} {100 * v:.1f}%" for k, v in b["on_the_stops"].items()) + " of the time")
+    if "tracking_rms_deg" in b:
+        print("  tracking     : " + ", ".join(
+            f"{k} {v:.2f} deg rms" for k, v in b["tracking_rms_deg"].items()))
+    for n in b["notes"]:
+        print(f"  note: {n}")
+
+
 def _print_log_lateral(b: dict) -> None:
     if "dutch_roll" in b:
         d = b["dutch_roll"]
@@ -438,6 +489,7 @@ def cmd_log(args: argparse.Namespace) -> int:
         log = read_log(args.path)
 
     ex = audit(log)
+    flight = _log_whole_flight(log)
     blocks: dict[str, dict] = {}
     if args.axis in ("lon", "both"):
         blocks["longitudinal"] = _log_longitudinal(log, args)
@@ -454,6 +506,7 @@ def cmd_log(args: argparse.Namespace) -> int:
                            "coherence": round(a.median_in_band_coherence, 3),
                            "excited": bool(a.excited)}
                        for k, a in ex.axes.items()},
+        "whole_flight": flight,
         **blocks,
         "verdicts": [r for b in blocks.values() for r in b["verdicts"]],
         "refusals": [r for b in blocks.values() for r in b["refusals"]],
@@ -471,6 +524,7 @@ def cmd_log(args: argparse.Namespace) -> int:
             print(f"  {name:<10} in-band power {100*a['in_band_power']:.1f}%, "
                   f"coherence {a['coherence']:.2f} -> "
                   f"{'EXCITED' if a['excited'] else 'not excited'}")
+        _print_log_whole_flight(flight)
         for name, b in blocks.items():
             print(f"\n{name}")
             if name == "longitudinal":
