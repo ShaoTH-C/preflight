@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import struct
+
 import numpy as np
 import pytest
 
@@ -133,6 +135,54 @@ def test_time_is_rebased_across_channels_not_within_them(tmp_path):
     log = read_dataflash_text(p)
     assert log.channels["ATT"].t[0] == pytest.approx(0.0)
     assert log.channels["IMU"].t[0] == pytest.approx(0.007, abs=1e-9)
+
+
+def test_two_imus_in_one_message_are_not_interleaved(tmp_path):
+    p = tmp_path / "two.log"
+    rows = [f"IMU, {1000000 + 100000 * k}, {i}, {i}.5, 0.1" for k in range(20) for i in (0, 1)]
+    p.write_text("\n".join([FMT_HEADER, "FMT, 131, 40, IMU, QBff, TimeUS,I,GyrX,GyrY", *rows]),
+                 encoding="utf-8")
+    imu = read_dataflash_text(p, messages=("IMU",)).channels["IMU"]
+    assert len(imu) == 20
+    assert imu.nominal_rate_hz == pytest.approx(10.0)
+    assert set(imu.data["GyrX"]) == {0.5}
+
+
+def write_dataflash_bin(path, messages):
+    def message(kind, code, *values):
+        return struct.pack("<BBB" + code, 0xA3, 0x95, kind, *values)
+
+    def fmt(kind, code, name, letters, columns):
+        return message(128, "BB4s16s64s", kind, 3 + struct.calcsize("<" + code),
+                       name.encode(), letters.encode(), columns.encode())
+
+    out = [fmt(128, "BB4s16s64s", "FMT", "BBnNZ", "Type,Length,Name,Format,Columns")]
+    for kind, (name, code, columns, rows) in enumerate(messages, 129):
+        out.append(fmt(kind, code, name, code, columns))
+        out += [message(kind, code, *row) for row in rows]
+    path.write_bytes(b"".join(out))
+    return path
+
+
+def test_a_binary_log_reads_with_its_two_imus_apart(tmp_path):
+    pytest.importorskip("pymavlink")
+    us = [1000000 + 100000 * k for k in range(40)]
+    elev = 4500.0 * np.sin(np.arange(40))
+    log = read_log(write_dataflash_bin(tmp_path / "f.bin", [
+        ("IMU", "QBff", "TimeUS,I,GyrX,GyrY", [(t, i, i + 0.5, 0.25) for t in us for i in (0, 1)]),
+        ("AETR", "Qf", "TimeUS,Elev", list(zip(us, elev, strict=True))),
+    ]))
+    assert set(log.channels) == {"IMU", "AETR"}
+    assert len(log.channels["IMU"]) == 40
+    assert set(log.channels["IMU"].data["GyrX"]) == {0.5}
+    assert log.channels["AETR"].t[-1] == pytest.approx(3.9)
+    assert np.allclose(log.channels["AETR"].data["Elev"], elev, atol=1e-3)
+
+
+def test_a_log_cut_off_after_one_sample_is_refused_not_raised():
+    t = np.arange(20) / 50.0
+    log = from_columns({"AETR": ([0.0], {"Elev": [0.0]}), "IMU": (t, {"GyrY": np.sin(t)})})
+    assert audit(log).verdict.refusals
 
 
 def test_an_old_log_using_timems_still_reads(tmp_path):

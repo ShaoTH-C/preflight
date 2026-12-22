@@ -119,6 +119,10 @@ def audit(log, resampled=None) -> ExcitationAudit:
 
     ae, imu = log.channels["AETR"], log.channels["IMU"]
     fs = min(_achieved(ae.t)[0], _achieved(imu.t)[0])
+    if fs == 0.0:
+        verdict.refuse("zeta_sp", "AETR or IMU has too few distinct timestamps to have a rate",
+                       "check the log is complete, or raise LOG_BITMASK", Tier.DOUBLET)
+        return out
     grid = np.arange(ae.t[0], min(ae.t[-1], imu.t[-1]), 1.0 / fs)
 
     pairs = [("elevator", "Elev", "GyrY"), ("aileron", "Ail", "GyrX"),
@@ -128,7 +132,7 @@ def audit(log, resampled=None) -> ExcitationAudit:
             continue
         u = np.interp(grid, ae.t, ae.data[ucol])
         y = np.interp(grid, imu.t, imu.data[ycol])
-        if np.std(u) < 1e-9:
+        if np.std(u) < 1e-9 or np.std(y) < 1e-9:
             continue
         out.axes[axis] = audit_axis(u, y, fs, axis)
 

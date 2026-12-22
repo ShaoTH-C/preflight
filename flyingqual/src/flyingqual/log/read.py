@@ -13,6 +13,9 @@ DEFAULT_MESSAGES: tuple[str, ...] = ("ATT", "IMU", "AETR", "CTUN")
 # ArduPilot wrote TimeMS until 2015
 _TIME_COLUMNS: dict[str, float] = {"TimeUS": 1e-6, "TimeMS": 1e-3, "TimeS": 1.0}
 
+# boards with two IMUs write both into one message
+_INSTANCE_FIELD = {"IMU": "I"}
+
 
 class LogReadError(ValueError):
     pass
@@ -71,6 +74,9 @@ def _assemble(rows: Mapping[str, tuple[list[str], list[list[float]]]], source: s
                 f"{sorted(time_scale)}")
         scale = time_scale[columns[i_time]]
         arr = np.asarray(data, float)
+        if _INSTANCE_FIELD.get(name) in columns:
+            which = arr[:, columns.index(_INSTANCE_FIELD[name])]
+            arr = arr[which == which.min()]
         t = arr[:, i_time] * scale
         fields = {c: arr[:, i] for i, c in enumerate(columns) if i != i_time}
         channels[name] = (t, fields)
