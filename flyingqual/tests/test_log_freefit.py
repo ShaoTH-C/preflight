@@ -10,7 +10,6 @@ from flyingqual.log.freefit import (
     fit_free_mode,
     log_decrement,
     matrix_pencil,
-    phase_randomise,
 )
 from flyingqual.log.synth import planted_longitudinal, synth_log
 
@@ -159,15 +158,6 @@ def test_decay_fraction_separates_a_decay_from_stationary_noise():
 def test_decay_fraction_declines_to_answer_on_a_record_it_cannot_smooth():
     assert np.isnan(decay_fraction(np.zeros(4), PERIOD, 1.0 / RATE))
     assert np.isnan(decay_fraction(np.zeros(200), 0.0, 1.0 / RATE))
-
-
-def test_phase_randomise_preserves_the_power_spectrum_exactly():
-    rng = np.random.default_rng(0)
-    _, y = damped(0.10, snr_db=20)
-    s = phase_randomise(y, rng)
-    assert s.shape == y.shape
-    assert np.allclose(np.abs(np.fft.rfft(s)), np.abs(np.fft.rfft(y)), rtol=1e-8, atol=1e-8)
-    assert not np.allclose(s, y)
 
 
 def test_matrix_pencil_finds_a_planted_pole():

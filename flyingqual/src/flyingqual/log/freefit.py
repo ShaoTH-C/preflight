@@ -408,16 +408,6 @@ def decay_fraction(y: np.ndarray, period_seed: float, dt: float) -> float:
     return float(np.mean(np.diff(env) < 0)) if env.size >= 4 else float("nan")
 
 
-def phase_randomise(y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    # null for a steady tone, the wrong one for a decay
-    spectrum = np.fft.rfft(y)
-    phase = rng.uniform(0.0, 2 * np.pi, spectrum.size)
-    phase[0] = 0.0
-    if y.size % 2 == 0:
-        phase[-1] = 0.0
-    return np.fft.irfft(np.abs(spectrum) * np.exp(1j * phase), n=y.size)
-
-
 def _block_scatter(tu, yb, yu, dt, period, band_s, n_modes, ambient):
     span = tu[-1] - tu[0]
     k = int(np.clip(span / (BLOCK_PERIODS * period), 1, 8))
