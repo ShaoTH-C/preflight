@@ -9,10 +9,11 @@ import { assess } from './validity';
 import { FieldView } from './ui/canvas';
 import { Controls, SOR_DIVERGES_BELOW, autostart, buildSpec } from './ui/controls';
 import { showDevice } from './ui/device';
-import { advanceText, duration, untilOpen } from './ui/pace';
+import { advanceText } from './ui/pace';
 import { Panel } from './ui/panel';
 import type { PerBodyRow } from './ui/panel';
 import { Series, bodyStats, stats } from './ui/series';
+import { T, lang, switchLang } from './ui/text';
 
 declare global {
   interface Window {
@@ -25,9 +26,23 @@ declare global {
 // index.html waits for this
 window.wakelabAlive = true;
 
-const BATCH = 32;
+const FRAME_MS = 15;
+const MAX_BATCH = 32;
 
+// frames between readbacks
 const STATS_EVERY = 4;
+
+// the impulsive start has ten times the residual, keep it out of the maxima
+const SETTLE_STEPS = 32;
+
+const REFRESH_MS = 200;
+
+const CASES: [string, string][] = [
+  [T.cases.cylinder, '?'],
+  [T.cases.wing, '?re=1000&cells=14&lx=26&ly=12&b1=naca_2412_4_6.5_6_18_1'],
+  [T.cases.tail, '?re=800&cells=14&lx=28&ly=12&b1=naca_2412_4_6_6.5_10_1&b2=naca_0012_2_14_5.5_-4_1'],
+  [T.cases.disc, '?re=400&lx=26&ly=12&b1=ellipse_-_4_13_6_0_0.3&k1=0.7_2.4_7_6_0'],
+];
 
 interface BodyRef {
   label: string;
@@ -44,8 +59,9 @@ interface Rig {
 }
 
 function describeBody(b: Body, k: number): string {
-  const what = b.kind === 'naca' ? `naca ${b.naca}` : b.kind;
-  return `body ${k + 1}, ${what}`;
+  const what = b.kind === 'naca' ? `NACA ${b.naca}`
+    : b.kind === 'polygon' ? T.shapes.section : T.shapes[b.kind];
+  return `${T.body(k + 1)}, ${what}`;
 }
 
 const pick = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -58,10 +74,32 @@ const rawEl = pick('raw');
 const dlTxt = pick<HTMLAnchorElement>('dl-txt');
 const dlCsv = pick<HTMLAnchorElement>('dl-csv');
 
+const toggleBtn = pick<HTMLButtonElement>('toggle');
+
+document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+for (const node of document.querySelectorAll<HTMLElement>('[data-t]')) {
+  node.textContent = String(T[node.dataset.t as keyof typeof T]);
+}
+if (matchMedia('(pointer: coarse)').matches) pick('hint').textContent = T.hintTouch;
+pick('lang').textContent = T.other;
+pick('lang').onclick = switchLang;
+pick('cases').append(...CASES.map(([label, href]) => {
+  const a = document.createElement('a');
+  a.href = href;
+  a.textContent = label;
+  return a;
+}));
+
 const view = new FieldView(canvas, pick<HTMLCanvasElement>('ghost'), legend);
-const controls = new Controls(pick('controls'));
+const controls = new Controls(pick('controls'), pick<HTMLSelectElement>('field-pick'));
 const panel = new Panel(
-  { run: pick('run'), results: pick('results'), checks: pick('checks'), verdict: pick('verdict') },
+  {
+    readouts: pick('readouts'),
+    perBody: pick('per-body'),
+    verdict: pick('verdict'),
+    checks: pick('checks'),
+    all: pick('all'),
+  },
   pick<HTMLCanvasElement>('trace'),
   pick('trace-caption'),
 );
@@ -69,7 +107,9 @@ const series = new Series();
 
 let rig: Rig | null = null;
 let generation = 0;
+let wanted = autostart();
 let running = false;
+let batch = 4;
 // null until the GPU was read once, 0 would count as a pass
 let maxCfl: number | null = null;
 let maxDiv: number | null = null;
@@ -85,7 +125,7 @@ async function assemble(spec: CaseSpec): Promise<Rig> {
   const centre = volumeFraction(all, axis(nx, h, false), axis(ny, h, false), h);
   let cells = 0;
   for (const c of centre) cells += c;
-  const solver = await GpuSolver.create(spec, BATCH);
+  const solver = await GpuSolver.create(spec, MAX_BATCH);
   if (solver.hRefBody.length !== all.length) {
     solver.destroy();
     throw new Error(`the solver divides ${solver.hRefBody.length} bodies and the spec asks`
@@ -111,7 +151,6 @@ async function assemble(spec: CaseSpec): Promise<Rig> {
 function halt(message: string) {
   failure = message;
   running = false;
-  controls.setRunning(false);
   window.wakelabReady = true;
   status();
   if (!rig) window.wakelabFail?.(message);
@@ -123,22 +162,22 @@ function status() {
   statusEl.dataset.t = s ? s.t.toFixed(4) : '';
   statusEl.dataset.steps = s ? String(s.steps) : '';
   statusEl.dataset.running = running ? '1' : '0';
+  toggleBtn.textContent = wanted && !failure ? T.pause : T.start;
+  toggleBtn.disabled = failure !== '';
   if (failure) {
     statusEl.textContent = failure;
     return;
   }
   if (!s) {
-    statusEl.textContent = 'building';
+    statusEl.textContent = T.building;
     return;
   }
-  const advance = stepsPerSecond * s.dt;
-  const wait = untilOpen(s.t, s.spec.time.t_stats_start, running ? advance : 0);
-  statusEl.textContent = `t = ${s.t.toFixed(3)} · step ${s.steps}`
-    + ` · ${stepsPerSecond > 0 ? `${stepsPerSecond.toFixed(0)} steps/s, ${advanceText(advance)}`
-      : 'idle'}`
-    + (wait === null ? '' : ` · window opens in about ${duration(wait)}`)
-    + ` · ${running ? 'running' : 'paused'}`
-    + ` · on ${s.adapterName}`;
+  statusEl.textContent = [
+    running ? T.running : T.paused,
+    `t = ${s.t.toFixed(1)}`,
+    stepsPerSecond > 0 ? T.steps(stepsPerSecond.toFixed(0)) : '',
+    T.gpu(s.adapterName),
+  ].filter(Boolean).join(T.comma);
 }
 
 function rawReport(summary: ReturnType<typeof stats>): string {
@@ -234,20 +273,20 @@ function seriesCsv(): string {
   return rows.join('\n');
 }
 
-function attach(link: HTMLAnchorElement, text: string, type: string) {
-  if (link.dataset.url) URL.revokeObjectURL(link.dataset.url);
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  link.dataset.url = url;
-  link.href = url;
+function download(link: HTMLAnchorElement, type: string, make: () => string) {
+  link.onclick = () => {
+    if (link.dataset.url) URL.revokeObjectURL(link.dataset.url);
+    const url = URL.createObjectURL(new Blob([make()], { type }));
+    link.dataset.url = url;
+    link.href = url;
+  };
 }
+download(dlTxt, 'text/plain', () => rawEl.textContent ?? '');
+download(dlCsv, 'text/csv', seriesCsv);
 
-function perBodyRows(tStatsStart: number): { rows: PerBodyRow[] | null; why: string } {
-  if (!rig || rig.refs.length < 2) return { rows: null, why: '' };
-  const rows = rig.refs.map((r, k) => ({ ...r, stats: bodyStats(series, tStatsStart, k) }));
-  if (rows.every((r) => r.stats === null)) {
-    return { rows, why: `Filled in once the averaging window opens at t = ${tStatsStart}.` };
-  }
-  return { rows, why: '' };
+function perBodyRows(tStatsStart: number): PerBodyRow[] | null {
+  if (!rig || rig.refs.length < 2) return null;
+  return rig.refs.map((r, k) => ({ ...r, stats: bodyStats(series, tStatsStart, k) }));
 }
 
 function refresh() {
@@ -255,7 +294,6 @@ function refresh() {
   const { solver } = rig;
   const tStatsStart = solver.spec.time.t_stats_start;
   const summary = stats(series, tStatsStart);
-  const split = perBodyRows(tStatsStart);
   panel.render({
     validity: assess({
       spec: solver.spec,
@@ -287,14 +325,10 @@ function refresh() {
     keepsImpulsiveStart: series.length > 0 && series.from(tStatsStart) === 0
       && series.t[0] <= 1.5 * solver.dt,
     keepsTrigger: tStatsStart < solver.spec.numerics.trigger_t,
-    perBody: split.rows,
-    perBodyWhy: split.why,
+    perBody: perBodyRows(tStatsStart),
   });
   controls.setRate(stepsPerSecond);
-  const raw = rawReport(summary);
-  rawEl.textContent = raw;
-  attach(dlTxt, raw, 'text/plain');
-  attach(dlCsv, seriesCsv(), 'text/csv');
+  rawEl.textContent = rawReport(summary);
   status();
 }
 
@@ -316,6 +350,7 @@ async function collectStats() {
   }
 }
 
+// two loops would map the same readback buffer
 let loop: Promise<void> | null = null;
 
 function frame(): Promise<void> {
@@ -324,40 +359,59 @@ function frame(): Promise<void> {
 }
 
 async function drive() {
+  let last = 0;
+  let refreshed = 0;
+  let frames = 0;
+  let divergenceAt = 0;
   while (running && rig) {
     const mine = generation;
     const active = rig;
     const started = performance.now();
+    const steps = batch;
+    // more than a second is a hidden tab
+    if (last > 0 && started - last < 1000) {
+      const rate = (steps / (started - last)) * 1000;
+      stepsPerSecond = stepsPerSecond === 0 ? rate : 0.9 * stepsPerSecond + 0.1 * rate;
+    }
+    last = started;
+    const before = active.solver.steps;
     try {
-      const samples = await active.solver.run(BATCH);
+      const samples = await active.solver.run(steps);
       // continue and not return, this is the only loop
       if (mine !== generation) continue;
-      if (active.solver.steps === BATCH) await view.readStats();
+      const settled = active.solver.steps >= SETTLE_STEPS;
+      if (settled && before < SETTLE_STEPS) await view.readStats();
       if (mine !== generation) continue;
       for (const s of samples) {
         const [cd, cl] = active.solver.coefficients(s.fx, s.fy);
         if (!Number.isFinite(cd) || !Number.isFinite(cl)) {
-          halt(`solve diverged at t = ${s.t.toFixed(3)}; ${active.solver.sorSweeps < SOR_DIVERGES_BELOW
-            ? `${active.solver.sorSweeps} pressure sweeps is below ${SOR_DIVERGES_BELOW}, which diverges on its own`
-            : 'no cause is measured here — more pressure sweeps or a finer grid is the usual fix'}`);
+          halt(T.diverged(s.t.toFixed(2), active.solver.sorSweeps < SOR_DIVERGES_BELOW
+            ? active.solver.sorSweeps : null));
           return;
         }
         const own = active.solver.bodyCoefficients(s.fxBody, s.fyBody);
         series.push(s.t, cd, cl, own.map((c) => c[0]), own.map((c) => c[1]));
       }
-      maxDiv = Math.max(maxDiv ?? 0, await active.solver.maxDivergence());
+      if (active.solver.steps >= divergenceAt + SETTLE_STEPS || active.solver.steps < divergenceAt) {
+        divergenceAt = active.solver.steps;
+        maxDiv = Math.max(maxDiv ?? 0, await active.solver.maxDivergence());
+      }
       if (mine !== generation) continue;
       paint();
-      if (active.solver.steps % (STATS_EVERY * BATCH) < BATCH) await collectStats();
+      if (settled && (frames += 1) % STATS_EVERY === 1) await collectStats();
     } catch (e) {
       halt(String(e instanceof Error ? e.message : e));
       return;
     }
     if (mine !== generation) continue;
 
-    const rate = (BATCH / Math.max(1, performance.now() - started)) * 1000;
-    stepsPerSecond = stepsPerSecond === 0 ? rate : 0.8 * stepsPerSecond + 0.2 * rate;
-    refresh();
+    const now = performance.now();
+    batch = Math.min(MAX_BATCH, Math.max(1,
+      Math.round(0.5 * batch * (1 + FRAME_MS / Math.max(1, now - started)))));
+    if (now - refreshed > REFRESH_MS || !running) {
+      refresh();
+      refreshed = now;
+    }
 
     if (active.solver.errors.length > 0) {
       halt(`WebGPU: ${active.solver.errors.join(' | ')}`);
@@ -372,7 +426,6 @@ async function drive() {
 async function rebuild() {
   const mine = ++generation;
   running = false;
-  controls.setRunning(false);
   failure = '';
   series.clear();
   maxCfl = null;
@@ -402,22 +455,15 @@ async function rebuild() {
     // before destroy(), a dead device reads back zeros
     view.setSpec(spec, next.solver.handles(), next.chi);
     previous?.solver.destroy();
-    controls.setDerived([
-      `grid  ${spec.domain.nx} x ${spec.domain.ny} = ${spec.domain.nx * spec.domain.ny} cells`,
-      `h     ${cellSize(spec).toExponential(3)} d`,
-      `dt    ${next.solver.dt.toExponential(3)} d/u`,
-      `nu    ${next.solver.nu.toExponential(3)}`,
-      ...bodies(spec).map((b, k) => `b${k + 1}    x = ${b.x} d,`
-        + ` ${+(spec.domain.lx - b.x).toFixed(2)} d of wake, angle_deg = ${b.angle_deg}`),
-      ...(spec.disks ?? []).map((k, n) => `d${n + 1}    ct = ${k.ct.toFixed(3)} 2D,`
-        + ` span ${(k.span / cellSize(spec)).toFixed(1)} cells`),
-    ]);
     paint();
     await collectStats();
     if (mine !== generation) return;
     refresh();
     // headless tools wait for this
     window.wakelabReady = true;
+    // a click during the build may have changed it
+    running = wanted;
+    status();
     if (running) void frame();
   } catch (e) {
     view.clear();
@@ -428,8 +474,8 @@ async function rebuild() {
 
 function toggle() {
   if (failure) return;
-  running = !running;
-  controls.setRunning(running);
+  wanted = !wanted;
+  running = wanted && rig !== null;
   status();
   if (running) void frame();
 }
@@ -450,23 +496,26 @@ controls.onChange = (change) => {
   if (!running) void collectStats().then(refresh);
 };
 
-controls.onCommand = (cmd) => {
-  if (cmd === 'reset') void rebuild();
-  else toggle();
-};
+toggleBtn.onclick = toggle;
+pick('reset').onclick = () => void rebuild();
 
 view.onMove = (target, x, y) => controls.moveItem(target.kind, target.index, x, y);
 
-if (!navigator.gpu) {
-  const blocked = document.createElement('p');
-  blocked.className = 'blocked';
-  blocked.textContent = 'This browser has no WebGPU. wakelab needs it to solve anything, and'
-    + ' a picture without a solve behind it would not be a number you could use.';
-  canvas.replaceWith(blocked);
-  legend.remove();
-  halt('no WebGPU adapter');
-} else {
-  void rebuild().then(() => {
-    if (autostart() && !failure && !running) toggle();
-  });
+function showRecording() {
+  document.querySelector('.lede')!.textContent = T.noGpu;
+  const clip = document.createElement('video');
+  clip.src = './wake.mp4';
+  clip.poster = './wake.jpg';
+  clip.muted = true;
+  clip.loop = true;
+  clip.autoplay = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  clip.playsInline = true;
+  clip.controls = true;
+  pick('stage').replaceChildren(clip);
+  document.body.classList.add('still');
+  window.wakelabReady = true;
 }
+
+// navigator.gpu exists even where the driver is blocked
+if (navigator.gpu && await navigator.gpu.requestAdapter()) void rebuild();
+else showRecording();

@@ -3,10 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>wakelab - 2D flow past a body</title>
+    <title>wakelab: a 2D wind tunnel in the browser</title>
+    <meta name="description" content="Drag a cylinder, a wing section or a propeller around in a 2D Navier-Stokes wind tunnel that runs on your graphics card, and see which of its numbers hold up." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
     <script>
+      // registered before the module, so one that fails to load is caught too
       var failures = 0;
       window.wakelabFail = function (what) {
         failures++;
@@ -17,15 +20,12 @@
           return;
         }
         box.hidden = false;
-        box.textContent = 'wakelab did not start: ' + what
-          + '. Nothing below this line is a result.';
+        box.textContent = 'wakelab did not start: ' + what;
         var status = document.getElementById('status');
         if (status) {
           status.textContent = 'stopped';
           status.dataset.error = '1';
         }
-        var verdict = document.getElementById('verdict');
-        if (verdict) verdict.textContent = 'nothing was solved';
       };
       addEventListener('error', function (e) {
         // a stylesheet or image that fails lands here without a message
@@ -43,61 +43,74 @@
         if (window.wakelabReady || failures) return;
         var status = document.getElementById('status');
         if (status && status.dataset.error !== '1') {
-          status.textContent = 'still building after 60 s. Nothing has failed and nothing'
-            + ' has been solved; a large grid on a slow adapter does take this long.';
+          status.textContent = 'still setting up after 60 s; a large grid on a slow GPU can'
+            + ' take this long';
           status.dataset.stalled = '1';
         }
       }, 60000);
     </script>
-    <div class="wrap">
+
+    <header>
       <h1>wakelab</h1>
-      <p class="blocked" id="fatal" hidden></p>
-      <p class="lede">
-        2D incompressible flow past a body, solved in the browser. Every number
-        is reported with the checks that decide whether it means anything.
-      </p>
+      <p class="lede" data-t="lede">A 2D wind tunnel that runs on your graphics card. Drag the
+        body, change the flow, and see which of the numbers hold up.</p>
+      <button id="lang" type="button">中文</button>
+    </header>
 
-      <div class="cols">
-        <div class="side" id="controls"></div>
+    <p class="blocked" id="fatal" hidden></p>
 
-        <div class="main">
-          <div class="stage">
-            <canvas id="field"></canvas>
-            <canvas id="ghost"></canvas>
-          </div>
-          <p class="meta" id="legend"></p>
-          <p class="meta" id="status">idle</p>
-          <div class="advice" id="device" hidden></div>
-
-          <h2>Solver state</h2>
-          <div id="run"></div>
-
-          <h2>Coefficients</h2>
-          <div id="results"></div>
-
-          <h2>Validity</h2>
-          <p class="meta" id="verdict">nothing has been solved yet</p>
-          <div id="checks"></div>
-          <p class="note">
-            A verdict is the worst status among these, not the largest error.
-            Nothing here ranks the checks by how much each one moves a number;
-            that would take a sensitivity study per error source.
-          </p>
-
-          <h2>Force history</h2>
-          <canvas id="trace"></canvas>
-          <p class="meta" id="trace-caption"></p>
-
-          <h2>Raw output</h2>
-          <pre id="raw"></pre>
-          <p class="meta">
-            <a id="dl-txt" href="#" download="wakelab.txt">download .txt</a>
-            <a id="dl-csv" href="#" download="wakelab.csv">download .csv</a>
-            The .csv is the force history, one row per step.
-          </p>
+    <main>
+      <section class="tunnel">
+        <div class="bar">
+          <button id="toggle" type="button" class="go" data-t="start">Start</button>
+          <button id="reset" type="button" data-t="restart">Restart</button>
+          <label class="pick"><span data-t="show">Show</span> <select id="field-pick"></select></label>
+          <p class="cases"><span data-t="try">Try</span> <span id="cases"></span></p>
         </div>
-      </div>
-    </div>
+
+        <div class="stage" id="stage">
+          <canvas id="field"></canvas>
+          <canvas id="ghost"></canvas>
+        </div>
+        <div class="under">
+          <p id="legend"></p>
+          <p id="status"></p>
+        </div>
+        <p class="hint" id="hint" data-t="hint"></p>
+        <p class="advice" id="device" hidden></p>
+
+        <div class="readouts" id="readouts"></div>
+        <div id="per-body"></div>
+      </section>
+
+      <aside id="controls"></aside>
+
+      <section class="detail">
+        <h2 data-t="trust">Can these numbers be trusted?</h2>
+        <p class="verdict" id="verdict"></p>
+        <div id="checks"></div>
+
+        <h2 data-t="history">Force history</h2>
+        <canvas id="trace"></canvas>
+        <p class="hint" id="trace-caption"></p>
+
+        <details>
+          <summary data-t="more">All numbers</summary>
+          <div id="all"></div>
+        </details>
+        <details>
+          <summary data-t="raw">Raw output</summary>
+          <pre id="raw"></pre>
+          <p class="links">
+            <a id="dl-txt" href="#" download="wakelab.txt" data-t="getTxt">download .txt</a>
+            <a id="dl-csv" href="#" download="wakelab.csv" data-t="getCsv">download .csv</a>
+          </p>
+        </details>
+        <p class="links foot">
+          <a href="https://github.com/ShaoTH-C/preflight/tree/main/wakelab" data-t="source">source and method</a>
+        </p>
+      </section>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

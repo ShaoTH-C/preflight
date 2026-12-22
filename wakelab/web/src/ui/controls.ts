@@ -9,6 +9,7 @@ import { pickDt } from '../solver/gpu';
 import type { AirfoilInput } from './airfoil-input';
 import { createAirfoilInput } from './airfoil-input';
 import { duration } from './pace';
+import { T } from './text';
 
 export type FieldName = 'vorticity' | 'speed' | 'pressure';
 export type Shape = BodyKind;
@@ -310,7 +311,9 @@ function fromQuery(): Settings {
 }
 
 export function autostart(): boolean {
-  return new URLSearchParams(location.search).get('run') === '1';
+  const run = new URLSearchParams(location.search).get('run');
+  if (run !== null) return run === '1';
+  return !matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -346,6 +349,13 @@ function row(host: HTMLElement, label: string, control: HTMLElement): Row {
 function group(host: HTMLElement, title: string): HTMLDivElement {
   const g = el('div');
   g.append(el('h3', undefined, title));
+  host.append(g);
+  return g;
+}
+
+function foldedGroup(host: HTMLElement, title: string): HTMLDetailsElement {
+  const g = el('details');
+  g.append(el('summary', undefined, title));
   host.append(g);
   return g;
 }
@@ -422,10 +432,7 @@ const fixed = (v: number, places = 2) => Number(v.toFixed(places));
 export class Controls {
   readonly settings: Settings;
   onChange: (change: Change) => void = () => {};
-  onCommand: (cmd: 'toggle' | 'reset') => void = () => {};
 
-  private toggleBtn: HTMLButtonElement;
-  private derived: HTMLDivElement;
   private bodyHost: HTMLDivElement;
   private diskHost: HTMLDivElement;
   private bodyUis: ItemUi[] = [];
@@ -437,22 +444,24 @@ export class Controls {
   private costNote: HTMLParagraphElement;
   private rate = 0;
 
-  constructor(host: HTMLElement) {
+  constructor(host: HTMLElement, field: HTMLSelectElement) {
     this.settings = fromQuery();
     const s = this.settings;
 
-    const run = group(host, 'Run');
-    const buttons = el('div', 'buttons');
-    this.toggleBtn = el('button', undefined, 'Start');
-    const resetBtn = el('button', undefined, 'Reset');
-    buttons.append(this.toggleBtn, resetBtn);
-    run.append(buttons);
-    this.toggleBtn.onclick = () => this.onCommand('toggle');
-    resetBtn.onclick = () => this.onCommand('reset');
+    for (const name of ['vorticity', 'speed', 'pressure'] as const) {
+      const opt = el('option', undefined, T.field[name]);
+      opt.value = name;
+      field.append(opt);
+    }
+    field.value = s.field;
+    field.onchange = () => {
+      s.field = field.value as FieldName;
+      this.commit('redraw');
+    };
 
-    const flow = group(host, 'Flow');
+    const flow = group(host, T.flow);
     const re = slider(reSlider(RE_MIN), reSlider(RE_MAX), 1, reSlider(s.re));
-    const reRow = row(flow, 'Reynolds number', re);
+    const reRow = row(flow, T.re, re);
     this.painters.push(() => { reRow.readout.textContent = String(s.re); });
     re.oninput = () => {
       s.re = reValue(Number(re.value));
@@ -460,25 +469,11 @@ export class Controls {
     };
     re.onchange = () => this.commit('rebuild');
 
-    const view = select([
-      ['side', 'side (vertical slice)'], ['top', 'top (horizontal slice)'],
-    ], s.view);
-    row(flow, 'slice plane', view);
-    view.onchange = () => {
-      s.view = view.value as ViewName;
-      this.rebuildLists();
-      this.commit('rebuild');
-    };
-    this.viewNote = el('p', 'hint');
-    flow.append(this.viewNote);
-
-    const bodyGroup = group(host, 'Bodies');
+    const bodyGroup = group(host, T.bodies);
     this.bodyHost = el('div');
-    this.noBodies = el('p', 'hint',
-      'no body: the discs act on open flow. There is no surface, so nothing here'
-      + ' has a drag, and the checks that measure one do not appear.');
+    this.noBodies = el('p', 'hint', T.noBody);
     bodyGroup.append(this.noBodies);
-    const addBody = el('button', 'add', 'add body');
+    const addBody = el('button', 'add', T.addBody);
     addBody.onclick = () => {
       s.bodies.push(addedBody(s));
       this.rebuildLists();
@@ -486,9 +481,9 @@ export class Controls {
     };
     bodyGroup.append(this.bodyHost, addBody);
 
-    const diskGroup = group(host, 'Propellers');
+    const diskGroup = group(host, T.propellers);
     this.diskHost = el('div');
-    const addDisk = el('button', 'add', 'add disc');
+    const addDisk = el('button', 'add', T.addDisc);
     addDisk.onclick = () => {
       s.disks.push(addedDisk(s));
       this.rebuildLists();
@@ -496,38 +491,31 @@ export class Controls {
     };
     diskGroup.append(this.diskHost, addDisk);
 
-    const grid = group(host, 'Grid');
-    this.simple(grid, 'cells per diameter', [4, 32, 2],
-      () => s.cellsPerD, (v) => { s.cellsPerD = v; }, () => `${s.cellsPerD}/d`, 'rebuild');
-    this.simple(grid, 'domain length', [8, 60, 2],
-      () => s.lx, (v) => { s.lx = v; },
-      () => `${s.lx} d → ${Math.round(s.lx * s.cellsPerD)} cells`, 'rebuild');
-    this.simple(grid, 'domain height', [4, 40, 2],
-      () => s.ly, (v) => { s.ly = v; },
-      () => `${s.ly} d → ${Math.round(s.ly * s.cellsPerD)} cells`, 'rebuild');
+    const grid = foldedGroup(host, T.grid);
+    const view = select([['side', T.side], ['top', T.top]], s.view);
+    row(grid, T.slice, view);
+    view.onchange = () => {
+      s.view = view.value as ViewName;
+      this.rebuildLists();
+      this.commit('rebuild');
+    };
+    this.viewNote = el('p', 'hint', T.topNote);
+    grid.append(this.viewNote);
+    this.simple(grid, T.cells, [4, 32, 2],
+      () => s.cellsPerD, (v) => { s.cellsPerD = v; }, () => String(s.cellsPerD), 'rebuild');
+    this.simple(grid, T.length, [8, 60, 2],
+      () => s.lx, (v) => { s.lx = v; }, () => `${s.lx} d`, 'rebuild');
+    this.simple(grid, T.height, [4, 40, 2],
+      () => s.ly, (v) => { s.ly = v; }, () => `${s.ly} d`, 'rebuild');
+
+    const sor = this.simple(grid, T.sweeps, [4, 128, 4],
+      () => s.sorSweeps, (v) => { s.sorSweeps = v; }, () => String(s.sorSweeps), 'restat');
+    this.sweepRow = sor.row;
+    this.simple(grid, T.tstats, [0, 200, 2],
+      () => s.tStats, (v) => { s.tStats = v; }, () => `t = ${s.tStats}`, 'redraw');
 
     this.costNote = el('p', 'hint');
     grid.append(this.costNote);
-
-    const sor = this.simple(grid, 'pressure sweeps', [4, 128, 4],
-      () => s.sorSweeps, (v) => { s.sorSweeps = v; }, () => `${s.sorSweeps} sweeps`, 'restat');
-    this.sweepRow = sor.row;
-
-    const stats = group(host, 'Output');
-    this.simple(stats, 'discard transient until', [0, 200, 2],
-      () => s.tStats, (v) => { s.tStats = v; }, () => `t = ${s.tStats}`, 'redraw');
-
-    const field = select([
-      ['vorticity', 'vorticity'], ['speed', 'speed |u|'], ['pressure', 'pressure'],
-    ], s.field);
-    row(stats, 'field', field);
-    field.onchange = () => {
-      s.field = field.value as FieldName;
-      this.commit('redraw');
-    };
-
-    this.derived = el('div', 'derived');
-    host.append(this.derived);
 
     this.rebuildLists();
     this.paint();
@@ -551,20 +539,12 @@ export class Controls {
     return k;
   }
 
-  setRunning(running: boolean) {
-    this.toggleBtn.textContent = running ? 'Pause' : 'Start';
-  }
-
   moveItem(kind: 'body' | 'disk', index: number, x: number, y: number) {
     const item = kind === 'body' ? this.settings.bodies[index] : this.settings.disks[index];
     if (!item) return;
     item.x = x;
     item.y = y;
     this.commit('rebuild');
-  }
-
-  setDerived(lines: string[]) {
-    this.derived.textContent = lines.join('\n');
   }
 
   setRate(stepsPerSecond: number) {
@@ -579,17 +559,14 @@ export class Controls {
     if (this.costNote.hidden) return;
     const spec = buildSpec(s);
     const cells = spec.domain.nx * spec.domain.ny;
-    const parts = [`${cells.toLocaleString('en-US')} cells`];
-    if (s.tStats <= 0) {
-      parts.push('averaging from the first step');
-    } else {
-      const steps = Math.ceil(s.tStats / pickDt(spec, cellSize(spec), nu(spec)));
-      parts.push(`${steps.toLocaleString('en-US')} steps to t = ${s.tStats}`);
-      if (this.rate > 0) {
-        parts.push(`about ${duration(steps / this.rate)} at the current rate`);
-      }
-    }
-    this.costNote.textContent = parts.join(', ');
+    const steps = s.tStats <= 0 ? null
+      : Math.ceil(s.tStats / pickDt(spec, cellSize(spec), nu(spec)));
+    this.costNote.textContent = T.cost(
+      cells.toLocaleString('en-US'),
+      steps === null ? null : steps.toLocaleString('en-US'),
+      s.tStats,
+      steps === null || this.rate <= 0 ? null : duration(steps / this.rate),
+    );
   }
 
   private commit(change: Change) {
@@ -610,8 +587,8 @@ export class Controls {
   private head(title: string, onRemove: (() => void) | null): HTMLElement {
     const h = el('h4', undefined, title);
     if (onRemove) {
-      const b = el('button', undefined, 'remove');
-      b.setAttribute('aria-label', `remove ${title}`);
+      const b = el('button', undefined, T.remove);
+      b.setAttribute('aria-label', `${T.remove} ${title}`);
       b.onclick = onRemove;
       h.append(b);
     }
@@ -626,7 +603,7 @@ export class Controls {
     // lRef needs a body or a disc
     const removable = s.bodies.length > 1 || s.disks.length > 0;
     root.append(this.head(
-      primary ? 'body 1 (primary)' : `body ${index + 1}`,
+      T.body(index + 1),
       removable ? () => {
         s.bodies.splice(index, 1);
         this.rebuildLists();
@@ -635,12 +612,11 @@ export class Controls {
     ));
 
     const kinds: [string, string][] = [
-      ['circle', 'circular cylinder'], ['square', 'square cylinder'],
-      ['section', 'section (from the box below)'],
-      ['ellipse', 'ellipse'], ['rect', 'rectangle'],
+      ['circle', T.shapes.circle], ['square', T.shapes.square],
+      ['section', T.shapes.section], ['ellipse', T.shapes.ellipse], ['rect', T.shapes.rect],
     ];
     const kind = select(kinds, isSection(b().kind) ? 'section' : b().kind);
-    row(root, 'shape', kind);
+    row(root, T.shape, kind);
     kind.onchange = () => {
       const item = b();
       if (kind.value === 'section') {
@@ -670,15 +646,13 @@ export class Controls {
     root.append(section.root);
     if (b().kind === 'naca') section.show(b().naca);
 
-    const lost = el('p', 'hint bad',
-      'the pasted section did not fit in the link, so this is a cylinder until it '
-      + 'is pasted again');
+    const lost = el('p', 'hint bad', T.lost);
     root.append(lost);
 
     const knobs = [
       knob({
         host: root,
-        label: 'chord',
+        label: T.chord,
         range: RANGE.d,
         get: () => b().d,
         set: (v) => { b().d = v; },
@@ -688,30 +662,30 @@ export class Controls {
       }),
       knob({
         host: root,
-        label: 'x',
+        label: T.x,
         range: [0, DEFAULT_LX, 0.25],
         bounds: () => [0, s.lx],
         get: () => b().x,
         set: (v) => { b().x = v; },
-        text: () => `${fixed(b().x)} d, ${fixed(s.lx - b().x)} d of wake`,
+        text: () => `${fixed(b().x)} d`,
         onLive: () => this.paint(),
         onSettled: () => this.commit('rebuild'),
       }),
       knob({
         host: root,
-        label: 'y',
+        label: T.y,
         range: [0, DEFAULT_LY, 0.25],
         bounds: () => [0, s.ly],
         get: () => b().y,
         set: (v) => { b().y = v; },
-        text: () => `${fixed(b().y)} d, ${fixed(b().y - s.ly / 2)} off centre`,
+        text: () => `${fixed(b().y)} d`,
         onLive: () => this.paint(),
         onSettled: () => this.commit('rebuild'),
       }),
     ];
     const angle = knob({
       host: root,
-      label: 'angle',
+      label: T.aoa,
       range: RANGE.angle,
       get: () => b().angleDeg,
       set: (v) => { b().angleDeg = v; },
@@ -721,11 +695,11 @@ export class Controls {
     });
     const aspect = knob({
       host: root,
-      label: 'width over chord',
+      label: T.aspect,
       range: RANGE.aspect,
       get: () => b().aspect,
       set: (v) => { b().aspect = v; },
-      text: () => `${fixed(b().aspect)} → ${fixed(b().aspect * b().d)} d across`,
+      text: () => String(fixed(b().aspect)),
       onLive: () => this.paint(),
       onSettled: () => this.commit('rebuild'),
     });
@@ -740,7 +714,7 @@ export class Controls {
         angle.row.root.classList.toggle('off', item.kind === 'circle');
         angle.row.root.querySelector('input')!.disabled = item.kind === 'circle';
         angle.row.root.querySelector('label')!.textContent =
-          s.view === 'top' ? 'yaw / sideslip' : 'angle of attack';
+          s.view === 'top' ? T.yaw : T.aoa;
         aspect.row.root.hidden = item.kind !== 'ellipse' && item.kind !== 'rect';
         section.root.hidden = !isSection(item.kind);
         lost.hidden = !item.lostPoints;
@@ -753,7 +727,7 @@ export class Controls {
     const k = () => s.disks[index];
     const root = el('div', 'item');
     const removable = s.disks.length > 1 || s.bodies.length > 0;
-    root.append(this.head(`disc ${index + 1}`, removable ? () => {
+    root.append(this.head(T.disc(index + 1), removable ? () => {
       s.disks.splice(index, 1);
       this.rebuildLists();
       this.commit('rebuild');
@@ -763,28 +737,28 @@ export class Controls {
     const settled = () => this.commit('rebuild');
     const ct = knob({
       host: root,
-      label: 'thrust, as a momentum-theory ct',
+      label: T.thrust,
       range: [0, CT_M_MAX, 0.05],
       get: () => k().ctM,
       set: (v) => { k().ctM = v; },
-      text: () => `ct_m ${k().ctM.toFixed(2)} → 2D ct ${momentumToTwoD(k().ctM).toFixed(3)}`,
+      text: () => T.thrustText(k().ctM.toFixed(2), momentumToTwoD(k().ctM).toFixed(2)),
       onLive: live,
       onSettled: settled,
     });
     const span = knob({
       host: root,
-      label: 'span',
+      label: T.span,
       range: RANGE.span,
       get: () => k().span,
       set: (v) => { k().span = v; },
-      text: () => `${fixed(k().span)} d = ${(k().span * s.cellsPerD).toFixed(0)} cells`,
+      text: () => `${fixed(k().span)} d`,
       onLive: live,
       onSettled: settled,
     });
     const rest = [
       knob({
         host: root,
-        label: 'x',
+        label: T.x,
         range: [0, DEFAULT_LX, 0.25],
         bounds: () => [0, s.lx],
         get: () => k().x,
@@ -795,7 +769,7 @@ export class Controls {
       }),
       knob({
         host: root,
-        label: 'y',
+        label: T.y,
         range: [0, DEFAULT_LY, 0.25],
         bounds: () => [0, s.ly],
         get: () => k().y,
@@ -806,7 +780,7 @@ export class Controls {
       }),
       knob({
         host: root,
-        label: 'thrust direction',
+        label: T.direction,
         range: RANGE.discAngle,
         get: () => k().angleDeg,
         set: (v) => { k().angleDeg = v; },
@@ -816,21 +790,11 @@ export class Controls {
       }),
     ];
 
-    ct.row.note.hidden = false;
-    span.row.note.hidden = false;
-    span.row.note.textContent = 'the span in cells is what disc_resolution reads; it and'
-      + ' cells per diameter move it together';
-
     return {
       root,
       dispose: () => {},
       refresh: () => {
         for (const one of [ct, span, ...rest]) one.refresh();
-        const ct2d = momentumToTwoD(k().ctM);
-        ct.row.note.textContent = 'a plane disc induces less than momentum theory does at'
-          + ' the same ct, so what is asked for here is converted rather than run as it'
-          + ` stands. Thrust ${(0.5 * ct2d * k().span).toFixed(4)} per unit density at`
-          + ' u∞ = 1, exact through the step; the wake it makes is compared against nothing';
       },
     };
   }
@@ -850,16 +814,11 @@ export class Controls {
 
     this.noBodies.hidden = s.bodies.length > 0;
     this.viewNote.hidden = s.view === 'side';
-    this.viewNote.textContent = 'a horizontal cut through the aircraft. Fuselage widths, a'
-      + ' fin section and prop wash are in this plane; a wing\'s lift is not, and nothing'
-      + ' here supplies it';
 
     const starved = s.sorSweeps < SOR_DIVERGES_BELOW;
-    this.sweepRow.note.hidden = false;
-    this.sweepRow.note.classList.toggle('bad', starved);
-    this.sweepRow.note.textContent = starved
-      ? `below ${SOR_DIVERGES_BELOW} this diverges — measured, not a safety margin`
-      : 'the picture barely changes as this drops; the residual behind it does';
+    this.sweepRow.note.hidden = !starved;
+    this.sweepRow.note.className = 'hint bad';
+    this.sweepRow.note.textContent = starved ? T.starved : '';
 
     this.paintCost();
   }

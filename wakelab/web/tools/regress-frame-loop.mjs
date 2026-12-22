@@ -1,20 +1,21 @@
+// two loops on one solver die with "Buffer already has an outstanding map pending"
+
 import { SETTLE, open } from './cdp.mjs';
 
 const url = process.argv[2] ?? 'http://127.0.0.1:4399/';
 // slow enough that the middle click lands inside a batch
 const CASE = '?re=100&cells=6&lx=16&ly=10&sor=24&tstats=40&field=vorticity&view=side'
-  + '&b1=circle_-_1_5_5_0_1';
+  + '&b1=circle_-_1_5_5_0_1&run=0';
 const DELAYS = [10, 40, 80, 150, 300];
 const REPS = 3;
 
 const ARMS = {
-  'start': 'window.__button("Start").click();',
+  'start': 'window.__click("toggle");',
   'start-pause':
-    'window.__button("Start").click(); await window.__wait(D);'
-    + ' window.__button("Pause").click();',
+    'window.__click("toggle"); await window.__wait(D); window.__click("toggle");',
   'pause-resume':
-    'window.__button("Start").click(); await window.__wait(D);'
-    + ' window.__button("Pause").click(); window.__button("Start").click();',
+    'window.__click("toggle"); await window.__wait(D);'
+    + ' window.__click("toggle"); window.__click("toggle");',
 };
 
 const page = await open(url);
@@ -34,11 +35,16 @@ try {
     for (const delay of DELAYS) {
       for (let rep = 0; rep < REPS; rep++) {
         const r = await page.evaluate(`(async () => {
-          // Reset clears any earlier failure; toggle() refuses to run while one stands
-          window.__button("Reset").click();
+          // reset clears any earlier failure; toggle() refuses to run while one
+          // stands. It also carries on running if the last arm left it that way,
+          // and every arm starts from a paused page.
+          window.__click("reset");
           await window.__wait(60);
           await window.__ready();
-          await window.__settle();
+          if ((await window.__settle()).running === '1') {
+            window.__click("toggle");
+            await window.__wait(300);
+          }
           ${body.replace(/\bD\b/g, String(delay))}
           await window.__wait(2500);
           const s = window.__status();

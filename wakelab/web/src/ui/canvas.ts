@@ -1,21 +1,24 @@
 import type { Body, CaseSpec, Disk } from '@contract';
-import { bodies, cellSize } from '@contract';
+import { bodies } from '@contract';
 import { contour, sdf } from '../geometry/shapes';
 import type { Camera, Chi, SolverHandles, Stats } from '../solver/render';
-import { FieldRenderer } from '../solver/render';
+import { FieldRenderer, VORTICITY_SPAN } from '../solver/render';
 import type { FieldName } from './controls';
+import { T } from './text';
 
 const BAR_MIN_PX = 70;
 const BAR_MAX_PX = 220;
 const NICE_LENGTHS = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100];
 
 const UNIT: Record<FieldName, string> = {
-  vorticity: 'u∞/d', speed: 'u∞', pressure: 'u∞²',
+  vorticity: 'U/d', speed: 'U', pressure: 'U²',
 };
 
-const VIEW_CHORDS = 8;
-const MIN_THIN_PX = 20;
-const BODY_FROM_LEFT = 0.22;
+// body lengths, room for three or four vortices
+const VIEW_CHORDS = 18;
+const MIN_BODY_PX = 34;
+const MIN_THIN_PX = 14;
+const BODY_FROM_LEFT = 0.16;
 const MARGIN = 0.5;
 const UNREADABLE_PX = 3;
 
@@ -163,7 +166,8 @@ export class FieldView {
     const d = this.spec!.body?.d ?? this.spec!.disks?.[0]?.span ?? 1;
     const floor = MIN_THIN_PX * this.dpr();
     const box = this.frame();
-    const width = Math.min(dom.lx, Math.max(VIEW_CHORDS * d, box.x1 - box.x0 + 2 * MARGIN));
+    const chords = Math.min(VIEW_CHORDS, this.canvas.width / this.dpr() / MIN_BODY_PX);
+    const width = Math.min(dom.lx, Math.max(chords * d, box.x1 - box.x0 + 2 * MARGIN));
     let scale = this.canvas.width / width;
     if (this.scattered()) {
       scale = Math.min(scale, this.canvas.height / (box.y1 - box.y0 + 2 * MARGIN));
@@ -186,6 +190,7 @@ export class FieldView {
       x = Math.min(x, box.x0 - MARGIN);
       y = 0.5 * (box.y0 + box.y1) - this.canvas.height / s / 2;
     }
+    x = Math.max(0, Math.min(x, this.spec.domain.lx - visible));
     this.cam = { scale: s, x, y };
   }
 
@@ -217,6 +222,12 @@ export class FieldView {
         y: wy - (this.canvas.height - py) / next,
       };
       this.draw(this.field);
+    }, { passive: false });
+
+    // A finger on a body moves it, anywhere else scrolls the page
+    this.canvas.addEventListener('touchstart', (e) => {
+      const { wx, wy } = this.at(e.touches[0].clientX, e.touches[0].clientY);
+      if (this.pick(wx, wy)) e.preventDefault();
     }, { passive: false });
 
     this.canvas.addEventListener('pointerdown', (e) => {
@@ -431,36 +442,21 @@ export class FieldView {
   private paintLegend(field: FieldName, barLabel: string) {
     const m = this.moving;
     if (m) {
-      const what = m.target.kind === 'body' ? `body ${m.target.index + 1}`
-        : `disc ${m.target.index + 1}`;
-      this.legend.textContent = `${what} to x = ${m.x} d, y = ${m.y} d`
-        + ' — release to move it. That rebuilds the solver, so the flow starts'
-        + ' over at t = 0 and the run pauses';
+      const k = m.target.index + 1;
+      this.legend.textContent = T.moving(m.target.kind === 'body' ? T.body(k) : T.disc(k),
+        m.x, m.y);
       return;
     }
-    const signed = field !== 'speed';
-    const r = this.range;
-    const scale = r > 0
-      ? `${signed ? (-r).toFixed(4) : '0.0000'} to ${r.toFixed(4)} ${UNIT[field]}`
-      : 'not measured yet';
-    const cellsPerPx = this.dpr() / (this.cam.scale * cellSize(this.spec!));
-    const density = cellsPerPx >= 1
-      ? `${cellsPerPx.toFixed(1)} cells per pixel`
-      : `${(1 / cellsPerPx).toFixed(1)} pixels per cell`;
-
-    const { thin, long } = this.bodySpan();
-    const toPx = (v: number) => (v * this.cam.scale) / this.dpr();
-    const thinPx = toPx(thin);
-    const size = bodies(this.spec!).length === 0 ? ''
-      : `body ${Math.round(toPx(long))} x ${Math.round(thinPx)} px`
-        + (thinPx < UNREADABLE_PX ? ', too few across to show a shape at this zoom' : '');
-
-    this.legend.textContent = [
-      `${field}: ${scale}`,
-      `zoom ${(this.cam.scale / this.fitScale).toFixed(2)}x`,
-      density,
-      barLabel ? `rule = ${barLabel}` : '',
-      size,
-    ].filter(Boolean).join(', ');
+    const r = this.range * (field === 'vorticity' ? VORTICITY_SPAN : 1);
+    const known = r >= 0.05;
+    const lo = field === 'speed' ? '0' : (-r).toFixed(1);
+    const ramp = document.createElement('span');
+    ramp.className = field === 'speed' ? 'ramp one' : 'ramp';
+    const rest = [
+      `${known ? r.toFixed(1) : ''} ${UNIT[field]}`,
+      barLabel ? T.bar(barLabel) : '',
+      (this.bodySpan().thin * this.cam.scale) / this.dpr() < UNREADABLE_PX ? T.tooThin : '',
+    ].filter(Boolean).join(T.comma);
+    this.legend.replaceChildren(`${T.field[field]} ${known ? lo : ''}`, ramp, rest);
   }
 }

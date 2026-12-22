@@ -4,7 +4,8 @@ import { summarise } from '../analysis';
 const MIN_SPECTRUM_SAMPLES = 64;
 const STEADY_CL_RMS = 5e-3;
 
-export const LIMIT_CYCLE_EXCURSION = Math.SQRT2;
+// the oldest quarter goes when this is full
+const MAX_SAMPLES = 1 << 17;
 
 export class Series {
   readonly t: number[] = [];
@@ -17,6 +18,11 @@ export class Series {
     this.t.push(t);
     this.cd.push(cd);
     this.cl.push(cl);
+    if (this.t.length > MAX_SAMPLES) {
+      for (const a of [this.t, this.cd, this.cl, ...this.cdBody, ...this.clBody]) {
+        a.splice(0, MAX_SAMPLES / 4);
+      }
+    }
     if (!cdBody || !clBody) return;
     while (this.cdBody.length < cdBody.length) {
       this.cdBody.push([]);
@@ -67,7 +73,6 @@ export interface Stats {
   peakFraction: number;
   cycles: number;
   steady: boolean;
-  excursion: number;
 }
 
 export interface BodyStats {
@@ -107,8 +112,6 @@ export function stats(s: Series, tStart: number): Stats | null {
   const w = summarise(s.t, s.cd, s.cl, mask);
   if (!w) return null;
 
-  let peak = 0;
-  for (let i = i0; i < s.length; i++) peak = Math.max(peak, Math.abs(s.cd[i] - w.cd_mean));
   const steady = w.cl_rms < STEADY_CL_RMS;
 
   return {
@@ -126,6 +129,5 @@ export function stats(s: Series, tStart: number): Stats | null {
     peakFraction: steady ? 0 : w._peak_fraction,
     cycles: steady ? 0 : w._cycles,
     steady,
-    excursion: w.cd_rms > 0 ? peak / w.cd_rms : 0,
   };
 }

@@ -45,7 +45,7 @@ try {
   const marks = [];
   for (let i = 1; i <= REBUILDS; i++) {
     const r = await page.evaluate(`(async () => {
-      window.__button("Reset").click();
+      window.__click("reset");
       await window.__wait(60);
       await window.__ready();
       const s = await window.__settle();

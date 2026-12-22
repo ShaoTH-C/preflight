@@ -184,11 +184,12 @@ window.__ready = async () => {
   return false;
 };
 window.__settle = async () => {
-  for (let i = 0; i < 1200 && window.__status().text === 'building'; i++) {
+  for (let i = 0; i < 1200; i++) {
+    const s = window.__status();
+    if (s.steps !== '' || s.error === '1') break; // no step count: still building
     await window.__wait(100);
   }
   return window.__status();
 };
-window.__button = label => [...document.querySelectorAll('#controls button')]
-  .find(b => b.textContent === label);
+window.__click = id => document.getElementById(id).click();
 `;
