@@ -506,10 +506,9 @@ def fit_log(source: FlightLog | ResampledLog, rate_hz: float | None = None,
                      "aggregation; see the per-segment notes")
     if isinstance(sig_wn, float):
         notes.append(f"sigma is the across-segment scatter of {len(used)} independent fits "
-                     f"({100*np.std(wns, ddof=1)/wn:.1f}% per-segment spread on wn), t-corrected. "
-                     "The optimiser's own covariance is computed per segment but never used.")
-    notes.append("phugoid in the returned A matrix is a placeholder, not a measurement; a "
-                 "short doublet contains no phugoid information")
+                     f"({100*np.std(wns, ddof=1)/wn:.1f}% per-segment spread on wn), t-corrected")
+    notes.append("the phugoid in the returned A matrix is nominal, a short doublet does not "
+                 "excite it")
 
     wn_ph = float(np.sqrt(2.0) * G_FPS2 / u0)
     sysid = _assemble(wn, zeta, u0, float(np.mean(mdes)), wn_ph, 0.05)

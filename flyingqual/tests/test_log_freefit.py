@@ -89,7 +89,7 @@ def test_a_heavily_damped_fit_carries_the_warning_in_its_notes():
     r = fit_free_mode(*damped(0.75, snr_db=30), band_s=BAND, metric="probe")
     assert isinstance(r, ModalFit)
     assert not r.coverage_verified
-    assert any("indicative, not as a measurement" in n for n in r.notes)
+    assert any("indicative" in n for n in r.notes)
 
 
 def test_a_record_under_two_cycles_is_refused_rather_than_fitted():

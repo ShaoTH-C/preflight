@@ -191,7 +191,7 @@ def test_the_audit_agrees_with_the_fit_about_whether_the_log_is_usable():
         assert excited is expect and usable is expect, kind
 
 
-def test_the_assembled_system_carries_a_placeholder_phugoid_and_says_so():
+def test_the_assembled_system_carries_a_nominal_phugoid_and_says_so():
     f = fit_log(flight())
     assert f.sys is not None
-    assert any("placeholder" in n for n in f.notes)
+    assert any("nominal" in n for n in f.notes)

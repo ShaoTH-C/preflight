@@ -268,11 +268,11 @@ def test_an_empty_log_refuses_everywhere_rather_than_raising():
     assert detect_turn_entries(empty) == []
 
 
-def test_the_spiral_refuses_by_construction_and_says_what_is_missing(flown):
+def test_the_spiral_always_refuses(flown):
     from flyingqual.log.passive import fit_spiral
 
     out = fit_spiral(flown)
     assert isinstance(out, Unavailable)
     assert out.metric == "T2_s"
-    assert "no spiral estimator" in out.reason
+    assert "hands-off stretch" in out.reason
     assert "--axis lat" in out.what_would_fix_it

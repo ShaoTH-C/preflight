@@ -507,9 +507,8 @@ def detect_turn_entries(log: FlightLog, rate_hz: float = 25.0,
 def fit_spiral(log: FlightLog) -> Unavailable:
     return Unavailable(
         "T2_s",
-        "no spiral estimator exists in this package: a time to double needs a hands-off "
-        "stretch longer than the divergence, over which a trim offset and a wind gradient "
-        "are not separable from a spiral by anything shipped here",
+        "a time to double needs a hands-off stretch longer than the divergence, and over one "
+        "a trim offset or a wind gradient looks the same as a spiral",
         "linearize a model instead - `flyingqual model --axis lat` classifies the spiral "
         "against Table VIII",
         Tier.PASSIVE)
@@ -592,9 +591,8 @@ def fit_roll_mode(log: FlightLog,
     g_s = float(np.std(gains, ddof=1) / np.sqrt(len(gains))) if len(gains) > 1 else 0.0
 
     notes = [
-        "a first-order fit to a coupled lateral response returns tau LOW by a measured "
-        "13.7-26.5%, worst when the Dutch roll is lightly damped, so treat this as a lower "
-        "bound on the roll time constant rather than as a measurement with an error bar"
+        "a first-order fit reads tau 14 to 27% low when the Dutch roll rides on the response, "
+        "take it as a lower bound on the roll time constant"
     ]
     if float(np.std(taus, ddof=1)) > 0.5 * tau_m:
         notes.append("across-entry spread exceeds half the mean; entries were not consistent")

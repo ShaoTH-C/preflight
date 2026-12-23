@@ -517,8 +517,7 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
             return Unavailable(
                 metric,
                 f"only {n_blocks} independent block(s) of this mode in {span:.0f} s of "
-                f"ambient record, so the spread of the estimate cannot be measured and any "
-                "interval would be guesswork",
+                "ambient record, too few for the spread of the estimate",
                 f"about {need:.0f} s of level flight with the mode left to run, or one clean "
                 "excitation followed by a hands-off decay",
                 Tier.PASSIVE)
@@ -552,11 +551,8 @@ def fit_free_mode(t, y, band_s: tuple[float, float], metric: str, source: str = 
              f"persistence {persistence:.2f}"]
     if not covered:
         notes.append(
-            f"fitted zeta {zeta:.3f} is above {COVERAGE_VERIFIED_MAX_ZETA:g}, the highest "
-            "planted damping at which the interval was measured to cover: 10 of 10 at 0.70, "
-            "and a planted 0.85 was refused rather than answered, so there is no measurement "
-            "above it either way. Treat this frequency and damping as indicative, not as a "
-            "measurement with an error bar")
+            f"fitted zeta {zeta:.3f}, the interval holds up to {COVERAGE_VERIFIED_MAX_ZETA:g}, "
+            "take frequency and damping as indicative")
     if np.isfinite(decay) and decay < DECAY_NOISE_CONSISTENT:
         notes.append(
             f"envelope is falling over only {decay:.2f} of the record, which is what "

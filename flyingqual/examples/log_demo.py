@@ -44,7 +44,6 @@ def report(kind: str, log) -> None:
         print(f"\n  REFUSED ({u.metric})")
         print(f"    why: {u.reason}")
         print(f"    fix: {u.what_would_fix_it}")
-        print("\n  a regularised fit would have returned a smooth wrong answer here.")
         return
 
     n = len([s for s in fit.segments if s.usable])
