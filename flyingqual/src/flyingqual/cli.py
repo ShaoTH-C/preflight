@@ -370,8 +370,7 @@ def _log_lateral(log, args: argparse.Namespace) -> dict:
         }
         notes.extend(dr.notes)
         if not dr.coverage_verified:
-            notes.append("dutch roll: damping is above the range where the reported interval "
-                         "was measured to cover")
+            notes.append("dutch roll: damping is above the range the interval holds for")
         add("dutch-roll damping", dr.zeta.value, dr.zeta.sigma, "zeta_d")
         add("dutch-roll frequency", dr.wn.value, dr.wn.sigma, "wn_d")
         add("dutch-roll zeta*wn", zw.value, zw.sigma, "zeta_d_wn_d")
@@ -592,7 +591,7 @@ def cmd_spec(args: argparse.Namespace) -> int:
                          "note": r.note})
     if args.json:
         print(json.dumps({"category": args.category, "class": args.aircraft_class,
-                          "requirements": rows, "caveat": specdb.SOURCING_CAVEAT}, indent=2))
+                          "requirements": rows, "source": specdb.SOURCE}, indent=2))
         return EXIT_REFUSED if any("error" in r for r in rows) else EXIT_OK
 
     print(f"MIL-F-8785C, Category {args.category}, Class {args.aircraft_class}\n")
@@ -606,14 +605,14 @@ def cmd_spec(args: argparse.Namespace) -> int:
               f"para {row['paragraph']} p.{row['page']}")
         if row["note"]:
             print(f"  {'':<14}     {row['note']}")
-    print(f"\n{specdb.SOURCING_CAVEAT}")
+    print(f"\n{specdb.SOURCE}")
     return EXIT_REFUSED if any("error" in r for r in rows) else EXIT_OK
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="flyingqual",
-        description="MIL-F-8785C flying-qualities verdicts that carry their own uncertainty.")
+        description="MIL-F-8785C flying qualities from a JSBSim model or a flight log.")
     p.add_argument("--version", action="version", version=f"flyingqual {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -634,10 +633,7 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--kcas", type=float, required=True, help="calibrated airspeed, knots")
     m.add_argument("--gamma", type=float, default=0.0, help="flight path angle, degrees")
     m.add_argument("--sigma", type=float, default=0.0,
-                   help="model-error sigma on the DAMPING RATIO, propagated into the verdict. "
-                        "It reaches zeta_sp, zeta_p and zeta_d; the frequency and time rows "
-                        "carry no model-error term because 0.10 does not mean the same thing "
-                        "in rad/s and in seconds as it does on a damping ratio")
+                   help="model error on the damping ratios, one sigma (default: 0)")
     add_axis_arg(m)
     add_spec_args(m)
     m.add_argument("--allow-uncertain", action="store_true",

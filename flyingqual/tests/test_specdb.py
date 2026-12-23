@@ -11,7 +11,7 @@ from flyingqual.classify import Verdict, classify_scalar
 CATEGORIES = ("A", "B", "C")
 
 # changes with every requirement row added
-LADDER_FINGERPRINT = "1cf43846284486d7ea1e16c29a06eadc811b7552a30ae7e37095bf5102bee886"
+LADDER_FINGERPRINT = "1d6eeabaa4dfb113af12f849e7f9023d7b6a588a0ae16db61d9883dbbddd3974"
 LADDER_FINGERPRINT_ROWS = 395
 
 
@@ -199,10 +199,10 @@ def test_a_self_intersecting_boundary_is_caught():
     assert any("self-intersecting" in p for p in specdb.check_consistency(b, strict=False))
 
 
-def test_a_provisional_boundary_with_zero_sigma_claims_false_precision():
+def test_an_approximate_boundary_needs_a_sigma():
     square = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
-    b = specdb.TracedBoundary(1, "B", ("*",), square, 0.0, _prov(), provisional=True)
-    assert any("false precision" in p for p in specdb.check_consistency(b, strict=False))
+    b = specdb.TracedBoundary(1, "B", ("*",), square, 0.0, _prov(), approximate=True)
+    assert any("zero sigma" in p for p in specdb.check_consistency(b, strict=False))
 
 
 def test_non_nested_levels_are_caught_by_the_boundary_set_check():
@@ -215,10 +215,10 @@ def test_non_nested_levels_are_caught_by_the_boundary_set_check():
     assert any("not nested" in p for p in specdb.check_consistency(bs, strict=False))
 
 
-def test_the_shipped_cap_boundary_nests_and_is_flagged_provisional():
+def test_the_shipped_cap_boundary_nests_and_is_flagged_approximate():
     assert specdb.check_consistency(specdb.CAP_ZETA_CAT_B, strict=False) == []
-    assert specdb.CAP_ZETA_CAT_B.provisional
-    assert "PLACEHOLDER" in specdb.CAP_ZETA_CAT_B.note
+    assert specdb.CAP_ZETA_CAT_B.approximate
+    assert "figure 2" in specdb.CAP_ZETA_CAT_B.note
 
 
 def test_to_cap_plane_refuses_a_non_positive_cap():

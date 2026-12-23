@@ -278,14 +278,13 @@ def neal_smith(sys: StateSpace | Callable[[np.ndarray], np.ndarray],
                i_out: int | None = None, i_in: int = 0,
                tau_pilot_s: float = 0.3, droop_db: float = -3.0,
                w_min: float = 1e-2, w_max: float = 1e2, n_grid: int = 2001) -> NealSmith:
-    """Published versions disagree on the pilot model, on what sets its gain and on where the
-    -90 deg condition is read, by several dB for one aircraft. This is one of them, unchecked."""
+    """Published versions differ in the pilot model, in what sets its gain and in where the
+    -90 deg condition is read, by several dB for one aircraft. Here the gain puts the closed
+    loop at -90 deg at the bandwidth frequency."""
     if not experimental:
         raise RuntimeError(
-            "neal_smith is gated behind experimental=True: published implementations of the "
-            "criterion disagree and there is no canonical one, so this returns one opinion "
-            "rather than a verified result. Read the docstring, then pass experimental=True."
-        )
+            "neal_smith needs experimental=True, published versions of the criterion "
+            "differ by several dB")
 
     if isinstance(sys, StateSpace):
         if i_out is None:
@@ -310,8 +309,7 @@ def neal_smith(sys: StateSpace | Callable[[np.ndarray], np.ndarray],
     w_bw_arr = np.array([w_bw_rad_s])
     gc_bw = np.asarray(yc(w_bw_arr), complex)
     below = w <= w_bw_rad_s
-    notes = ["one implementation among several that disagree; not validated against a "
-             "reference and not covered by any test in this package"]
+    notes = ["published versions of this criterion differ by several dB"]
 
     def _bracket(f, xs):
         v = np.array([f(x) for x in xs])

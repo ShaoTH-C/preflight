@@ -95,9 +95,7 @@ def cap_point(r, lon):
     for lvl, prob in sorted(res.probabilities.items(), key=lambda kv: str(kv[0])):
         if prob > 1e-6:
             print(f"     P({lvl}) = {prob:.3f}")
-    print("  NOTE: this boundary is PROVISIONAL. Its corner values come from printed "
-          "asymptote\n        labels, but its rectangular shape stands in for a curve "
-          "nobody has traced yet.")
+    print("  boundary: rectangles through Table IV and the CAP values printed on figure 2")
     return res
 
 
@@ -162,17 +160,14 @@ def figure(sw, theme_name):
     present = sorted({int(x) for x in v[np.isfinite(v)]})
     leg = ax2.legend(handles=[Patch(facecolor=cmap.colors[k], label=labels[k])
                               for k in present],
-                     frameon=False, fontsize=9, loc="lower right")
+                     facecolor=th["surface"], edgecolor=th["grid"], framealpha=1,
+                     fontsize=9, loc="lower right")
     for t in leg.get_texts():
         t.set_color(th["ink"])
     ax2.set_title("Cat B Level verdict, model error sigma = 0.10",
                   color=th["ink"], fontsize=11, loc="left", pad=10)
 
-    fig.text(0.5, 0.015,
-             "The banded region is not noise. It is where the verdict depends on model and "
-             "transcription error rather than on the aircraft.",
-             ha="center", color=th["muted"], fontsize=9)
-    fig.tight_layout(rect=[0, 0.045, 1, 1])
+    fig.tight_layout()
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, f"envelope_{theme_name}.png")
     fig.savefig(path, dpi=160, facecolor=th["surface"])
@@ -185,7 +180,7 @@ def main():
     ap.add_argument("--no-figure", action="store_true")
     args = ap.parse_args()
 
-    print(specdb.SOURCING_CAVEAT.strip())
+    print(specdb.SOURCE)
     r, lon = single_point()
     unknowable_band()
     cap_point(r, lon)

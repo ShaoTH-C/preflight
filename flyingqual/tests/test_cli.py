@@ -51,7 +51,7 @@ def test_spec_prints_the_ladder_and_its_provenance(capsys):
     code, out = run(["spec", "--metric", "zeta_sp", "--category", "B"], capsys)
     assert code == EXIT_OK
     assert "3.2.2.1.2" in out.out
-    assert "Single-source" in out.out
+    assert "everyspec" in out.out
     assert out.out.count("zeta_sp") == 3
 
 
@@ -215,7 +215,7 @@ def test_the_spiral_is_refused_by_name_on_every_log_and_does_not_fail_the_run(
     payload = json.loads(out.out)
     assert code in (EXIT_OK, EXIT_UNTRUSTWORTHY), "a Dutch roll was classified, so not exit 2"
     spiral = next(r for r in payload["lateral"]["refusals"] if r["metric"] == "T2_s")
-    assert "no spiral estimator" in spiral["reason"]
+    assert "hands-off stretch" in spiral["reason"]
     assert "--axis lat" in spiral["fix"]
 
 

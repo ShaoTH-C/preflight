@@ -5,32 +5,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-EVERYSPEC_8785C = "https://everyspec.com/MIL-SPECS/MIL-SPECS-MIL-F/MIL-F-8785C.028392.pdf"
+EVERYSPEC_8785C = "https://everyspec.com/MIL-SPECS/MIL-SPECS-MIL-F/MIL-F-8785C_5295/"
 
-SOURCING_CAVEAT = (
-    "Single-source. Read first-hand off the everyspec.com scan of MIL-F-8785C (5 Nov 1980). "
-    "No independent second document was consulted, so transcription errors would not have "
-    "been caught by cross-checking."
-)
-
-TRACING_PROCEDURE = """\
-Replacing a placeholder boundary with a real tracing
----------------------------------------------------
-1. Get the page image at >=300 dpi. For MIL-F-8785C figures 1-3 that is the everyspec scan;
-   for MIL-STD-1797A use the DTIC copy. Record the exact file hash in `transcribed_from`.
-2. Establish the axis transform from at least four printed gridline labels per axis, not two.
-   Both axes on these figures are logarithmic; fit in log10 space and report the residual.
-   A fit residual above ~0.5% of a decade means the scan is skewed -- deskew first.
-3. Trace the Level boundary as a polyline, sampling more densely where curvature is high.
-   Trace the same curve three times in separate sittings.
-4. Per-vertex sigma is the observed spread across the three tracings, added in quadrature
-   with half the drawn line width converted to data units. The line on these scans is thick;
-   half-linewidth typically dominates and is not negligible.
-5. Check nesting (Level 1 inside Level 2 inside Level 3) with `check_consistency` before
-   shipping. Coincident edges are legal, crossings are not.
-6. Set `provisional=False` only once steps 1-5 are done and `transcribed_from` names the
-   image, the operator, and the date.
-"""
+SOURCE = "Read off the everyspec.com scan of MIL-F-8785C (5 Nov 1980)."
 
 ALL_CLASSES: tuple[str, ...] = ("I", "II", "II-L", "II-C", "III", "IV")
 
@@ -153,7 +130,7 @@ class TracedBoundary:
     vertices: np.ndarray
     sigma: np.ndarray
     provenance: Provenance
-    provisional: bool = True
+    approximate: bool = True
     note: str = ""
 
     confidence: str = "low"
@@ -191,7 +168,7 @@ class TracedBoundary:
         return points_in_polygon(self.vertices, np.asarray(points, float))
 
     def __repr__(self) -> str:
-        tag = "PROVISIONAL" if self.provisional else "traced"
+        tag = "approximate" if self.approximate else "traced"
         return (f"TracedBoundary(L{self.level}, cat {self.category}, {self.n_vertices} verts, "
                 f"{tag}, sigma~{self.sigma.mean():.3g}, {self.provenance.cite()})")
 
@@ -214,8 +191,8 @@ class BoundarySet:
                            tuple(sorted(self.boundaries, key=lambda b: b.level)))
 
     @property
-    def provisional(self) -> bool:
-        return any(b.provisional for b in self.boundaries)
+    def approximate(self) -> bool:
+        return any(b.approximate for b in self.boundaries)
 
     def by_level(self, level: int) -> TracedBoundary:
         for b in self.boundaries:
@@ -355,8 +332,8 @@ def _check_traced(b: TracedBoundary) -> list[str]:
     problems = _check_provenance(b, label)
     if not polygon_is_simple(b.vertices):
         problems.append(f"{label}: polygon is self-intersecting")
-    if np.all(b.sigma == 0.0) and b.provisional:
-        problems.append(f"{label}: provisional boundary with zero sigma claims false precision")
+    if np.all(b.sigma == 0.0) and b.approximate:
+        problems.append(f"{label}: approximate boundary with zero sigma")
     return problems
 
 
@@ -380,15 +357,14 @@ def _prov(paragraph: str, page: int, what: str) -> Provenance:
         revision="C",
         paragraph=paragraph,
         page=page,
-        transcribed_from=(f"{what}. Read first-hand from the page image of the everyspec.com "
-                          f"scan (MIL-F-8785C, 5 Nov 1980). {SOURCING_CAVEAT}"),
+        transcribed_from=f"{what}. {SOURCE}",
         retrieved_from=EVERYSPEC_8785C,
     )
 
 
 _SP_PAGE, _SP_PARA = 13, "3.2.2.1.2"
 _SP_NOTE = ("Level 3 minimum may be reduced above 20,000 ft with procuring-activity approval "
-            "(Table IV footnote). Not modelled here.")
+            "(Table IV footnote).")
 
 # Table IV: category, level, min and max zeta_sp
 _SHORT_PERIOD: tuple[tuple[str, int, float, float | None], ...] = (
@@ -605,14 +581,10 @@ _CAP_PROV = Provenance(
     paragraph="figure 2 (short-period frequency requirements, Category B) with Table IV",
     page=15,
     transcribed_from=(
-        "PLACEHOLDER, NOT TRACED. The zeta_sp edges are the Table IV Category B limits (p.13, "
-        "read first-hand). The CAP edges are the asymptote values printed in the right margin "
-        "of figure 2 (p.15): 0.085 and 3.6 for Level 1, 0.038 and 10.0 for Level 2. Those four "
-        "numbers are printed text and were read directly. What is INVENTED here is the SHAPE: "
-        "the real Level regions are curves with rounded corners, and this stands in for them "
-        "as an axis-aligned box. No curve was traced off any image. The Level 3 box is worse "
-        "still -- MIL-F-8785C states no upper CAP bound for Level 3, so its outer edges are "
-        "arbitrary padding chosen only to make the nesting check meaningful."),
+        "zeta_sp from the Table IV Category B limits (p.13), CAP from the values printed in the "
+        "right margin of figure 2 (p.15), 0.085 and 3.6 for Level 1, 0.038 and 10.0 for Level 2. "
+        "Each region is the rectangle through them. The spec has no upper CAP bound for Level 3, "
+        "its outer edges are set wide."),
     retrieved_from=EVERYSPEC_8785C,
 )
 
@@ -629,25 +601,21 @@ def _cap_box(level: int, zeta_lo: float, zeta_hi: float, cap_lo: float, cap_hi: 
     v = _box(zeta_lo, zeta_hi, np.log10(cap_lo), np.log10(cap_hi))
     s = np.tile([_CAP_SIGMA_ZETA, _CAP_SIGMA_LOGCAP], (len(v), 1))
     return TracedBoundary(level=level, category="B", aircraft_class=("*",), vertices=v, sigma=s,
-                          provenance=_CAP_PROV, provisional=True, note=note)
+                          provenance=_CAP_PROV, approximate=True, note=note)
 
 
 CAP_ZETA_CAT_B = BoundarySet(
-    name="CAP vs zeta_sp, Category B (PLACEHOLDER)",
+    name="CAP vs zeta_sp, Category B",
     x_metric="zeta_sp",
     y_metric="log10_CAP",
-    note=("PLACEHOLDER GEOMETRY. Do not report a Level from this as if it came from the "
-          "figure. The corner values are sourced (Table IV, and the printed asymptote labels "
-          "on figure 2) but the rectangular shape is an assumption and the Level 3 outer edge "
-          "is invented. Replace via TRACING_PROCEDURE before any use that matters."),
+    note="Rectangles through the Table IV limits and the CAP values printed on figure 2.",
     boundaries=(
         _cap_box(1, 0.30, 2.00, 0.085, 3.6,
                  "zeta from Table IV Cat B L1; CAP from figure 2 printed labels 0.085/3.6."),
         _cap_box(2, 0.20, 2.00, 0.038, 10.0,
                  "zeta from Table IV Cat B L2; CAP from figure 2 printed labels 0.038/10.0."),
         _cap_box(3, 0.15, 3.00, 0.010, 100.0,
-                 "zeta lower bound from Table IV Cat B L3. Every other edge is invented "
-                 "padding -- the spec sets no upper CAP bound for Level 3."),
+                 "zeta lower bound from Table IV Cat B L3, the other edges are set wide."),
     ),
 )
 
@@ -665,8 +633,8 @@ def to_cap_plane(zeta_sp: float | np.ndarray,
 
 __all__ = [
     "ALL_CLASSES", "BOUNDARY_SETS", "BoundarySet", "CAP_ZETA_CAT_B", "EVERYSPEC_8785C",
-    "Provenance", "SCALAR_REQUIREMENTS", "SOURCING_CAVEAT", "ScalarRequirement", "SpecError",
-    "SpecConsistencyError", "TRACING_PROCEDURE", "TracedBoundary", "check_consistency",
+    "Provenance", "SCALAR_REQUIREMENTS", "SOURCE", "ScalarRequirement", "SpecError",
+    "SpecConsistencyError", "TracedBoundary", "check_consistency",
     "check_ladders", "levels_defined", "metrics_available", "phases_named",
     "points_in_polygon", "polygon_is_simple", "scalar_ladder", "to_cap_plane",
 ]

@@ -170,9 +170,9 @@ def test_input_sigma_alone_can_make_a_decided_point_uncertain():
     assert classify_point(pt, CAP, vertex_sigma_scale=0.0, input_sigma=0.6).is_uncertain
 
 
-def test_a_provisional_boundary_says_so_in_every_result():
-    assert classify_point((0.5, 0.0), CAP).provisional
-    assert "PROVISIONAL" in classify_point((0.32, np.log10(0.5)), CAP).summary()
+def test_an_approximate_boundary_says_so_in_every_result():
+    assert classify_point((0.5, 0.0), CAP).approximate
+    assert "APPROXIMATE" in classify_point((0.32, np.log10(0.5)), CAP).summary()
 
 
 def _nested_fraction(correlation, n=20000, seed=0):

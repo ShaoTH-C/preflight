@@ -43,7 +43,7 @@ class Classification:
     n_draws: int
     margin_sigmas: float = float("inf")
     flip_fraction: float = DEFAULT_FLIP_FRACTION
-    provisional: bool = False
+    approximate: bool = False
     note: str = ""
 
     @property
@@ -61,7 +61,7 @@ class Classification:
     def summary(self) -> str:
         parts = [f"{v.name}={self.probabilities.get(v, 0.0):.3f}"
                  for v in _ORDER if self.probabilities.get(v, 0.0) > 0.0]
-        tag = " [PROVISIONAL BOUNDARY]" if self.provisional else ""
+        tag = " [APPROXIMATE BOUNDARY]" if self.approximate else ""
         return f"{self.verdict.name} ({', '.join(parts)}){tag}"
 
     def __repr__(self) -> str:
@@ -239,7 +239,7 @@ def classify_point(point: Sequence[float] | np.ndarray,
             n_draws=0,
             margin_sigmas=margin,
             flip_fraction=flip_fraction,
-            provisional=boundary_set.provisional,
+            approximate=boundary_set.approximate,
             note=f"{margin:.1f} sigma clear of every boundary; Monte Carlo skipped",
         )
 
@@ -266,7 +266,7 @@ def classify_point(point: Sequence[float] | np.ndarray,
         n_draws=n_draws,
         margin_sigmas=margin,
         flip_fraction=flip_fraction,
-        provisional=boundary_set.provisional,
+        approximate=boundary_set.approximate,
         note=(f"{boundary_set.name}; tracing error {correlation:.0%} shared across the figure"
               if correlation else boundary_set.name),
     )
@@ -281,7 +281,7 @@ def _scaled(b: TracedBoundary, scale: float) -> TracedBoundary:
         return b
     return TracedBoundary(level=b.level, category=b.category, aircraft_class=b.aircraft_class,
                           vertices=b.vertices, sigma=b.sigma * scale,
-                          provenance=b.provenance, provisional=b.provisional, note=b.note)
+                          provenance=b.provenance, approximate=b.approximate, note=b.note)
 
 
 def combine(results: Iterable[Classification],
@@ -312,7 +312,7 @@ def combine(results: Iterable[Classification],
         n_draws=max(r.n_draws for r in items),
         margin_sigmas=min(r.margin_sigmas for r in items),
         flip_fraction=flip_fraction,
-        provisional=any(r.provisional for r in items),
+        approximate=any(r.approximate for r in items),
         note="combined: " + "; ".join(r.note for r in items if r.note),
     )
 
