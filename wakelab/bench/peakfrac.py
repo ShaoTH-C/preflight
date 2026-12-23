@@ -69,8 +69,3 @@ if __name__ == "__main__":
               f"{frac:>14.4f}  {verdict(frac)}")
 
     print("\nthresholds: OK >=0.80, MARGINAL >=0.40")
-    print("worst signal that should pass : REAL n12 transient at 0.9489, 0.15 clear")
-    print("best signal that should not   : two comparable peaks at 0.5508, where St")
-    print("                                is genuinely ambiguous and MARGINAL is right")
-    print("every curved trend lands below 0.12, white noise below 0.06, and an exact")
-    print("line reports no frequency at all rather than the argmax of its own rounding")

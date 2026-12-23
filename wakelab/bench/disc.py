@@ -45,14 +45,12 @@ def fraction_over_area(thickness, span, h, mask=False):
 
 def fraction_report():
     h = 1.0 / 16
-    print("the raw fraction against the rectangle it is meant to cover")
-    print("span 1 d, thickness 0.1 d, 16 cells per d, slid through one cell\n")
+    print("disc fraction over its rectangle, span 1 d, thickness 0.1 d, 16 cells per d,")
+    print("slid through one cell\n")
     print(f"  {'':10} {'min':>8} {'max':>8}")
     for label, mask in (("fraction", False), ("0/1 mask", True)):
         lo, hi = fraction_over_area(0.1, 1.0, h, mask)
         print(f"  {label:10} {lo:8.4f} {hi:8.4f}")
-    print("\n  the fraction is one-sided: never short, up to +2.3% of the thrust,")
-    print("  decided by nothing but where the disc sits. The mask swings by 66%.")
 
     print("\nthickness, and the (h - t)/(2t) over-count below one cell")
     print(f"\n  {'t/h':>6} {'min':>8} {'max':>8} {'1+(h-t)/2t':>12}")
@@ -61,11 +59,6 @@ def fraction_report():
         lo, hi = fraction_over_area(t, 1.0, h)
         law = 1.0 + max(0.0, (h - t) / (2 * t))
         print(f"  {cells:6.2f} {lo:8.4f} {hi:8.4f} {law:12.4f}")
-    print("\n  the ramp spreads over h whatever the thickness is, so below one cell")
-    print("  the integral saturates at (h + t)/2. At or above one cell the")
-    print("  thickness direction is exact and only the ends and corners are left.")
-    print("  All of it is removed by scaling the source to the thrust; what is")
-    print("  left is that the loading is spread over a cell, not over thickness.")
 
 
 def disc_case(n, dx=0.0, span=1.0, thickness=0.1):
@@ -121,9 +114,7 @@ def placement_spread(n, span, m=SPAN_PHASES):
 
 
 def phase_report():
-    print("\nplacement spread against the number of sub-cell offsets, 16 cells per d")
-    print("nested, so each column holds every point of the one before it and the")
-    print("whole row costs one column's worth of solves\n")
+    print("\nplacement spread against the number of sub-cell offsets, 16 cells per d\n")
     head = "".join(f"{'m=' + str(m):>10}" for m in PHASE_LADDER)
     print(f"  {'span/h':>7}{head}{'x span/h':>12}")
     for span in SPANS:
@@ -133,39 +124,26 @@ def phase_report():
         print(f"  {cells:7.1f}"
               + "".join(f"{v:10.4f}" for v in row)
               + f"{row[-1] * cells:12.3f}")
-    print("\n  read left to right before quoting any of it: a row means something")
-    print("  only where it has stopped moving. The last column is the spread times")
-    print("  the span in cells, at the finest sampling.")
 
 
 def span_report():
     print(f"\nplacement sensitivity at a fixed 16 cells per d, ct={CT} Re={RE:.0f}")
-    print("only the span changes, so the grid is not moving underneath it")
-    print(f"{SPAN_PHASES} offsets per span; the phase section is why that many\n")
+    print(f"{SPAN_PHASES} offsets per span\n")
     print(f"  {'span/h':>7} {'span/d':>7} {'spread/induction':>17} {'x span/h':>9}")
     for span in SPANS:
         rel = placement_spread(16, span)
         cells = span * 16
         print(f"  {cells:7.1f} {span:7.3f} {rel:17.4f} {rel * cells:9.3f}")
-    print("\n  the last column is the point, and it is nearly but not quite flat:")
-    print("  0.19 to 0.22, shallowest around 8 to 12 cells and rising at both ends.")
-    print("  So the spread is about 0.2/N and not one constant over N. Either way")
-    print("  there is no knee anywhere to hang a threshold on, which leaves the")
-    print("  disc_resolution bands a choice of how much to tolerate.")
 
 
 def grid_report():
-    print("\nrefining the grid at a fixed span of 1 d, for comparison")
-    print("this moves h and the span in cells together, so it is the weaker one\n")
+    print("\nrefining the grid at a fixed span of 1 d\n")
     got = {n: induction(n) for n in (4, 6, 8, 10, 12, 16, 24, 32)}
     ref = 1.0 - got[32]
     print(f"  {'cells/d':>8} {'u_disc':>9} {'a=1-u':>9} {'err vs 32':>10}")
     for n, u in got.items():
         a = 1.0 - u
         print(f"  {n:8d} {u:9.5f} {a:9.5f} {abs(a - ref) / ref * 100:9.2f}%")
-    print("\n  its own placement scatter comes out unordered (10 cells beat 12),")
-    print("  which is why the fixed-grid sweep above is the one the threshold")
-    print("  is built on.")
 
 
 def cv_case(disc_x):
@@ -184,8 +162,7 @@ def cv_report():
     from wakelab import forces
 
     print("\na disc inside the control volume, before and after the correction")
-    print("Re=40 cylinder, cv_pad=2.5, so the box reaches 2.5 d behind the body")
-    print("ct=0.3 over a span of 1 d is a thrust of 0.15, or 0.30 over q\n")
+    print("Re=40 cylinder, cv_pad=2.5, ct=0.3 over a span of 1 d\n")
     print(f"  {'':34} {'cd_pen':>8} {'cd_cv':>8} {'rel':>8}  status")
 
     keep = forces.ControlVolume._disk_inside
@@ -202,9 +179,6 @@ def cv_report():
                       f"{c.measured:8.4f}  {c.status}")
     finally:
         forces.ControlVolume._disk_inside = keep
-    print("\n  the box read the disc's thrust as drag that never happened: it")
-    print("  leaves through the downstream face and the balance had nowhere to")
-    print("  put it. The gap is the thrust over the same q, to the digit.")
 
 
 SECTIONS = {"fraction": fraction_report, "span": span_report,

@@ -165,11 +165,7 @@ def main(steps: int):
     print(f"     fx max rel {rel.max():.2e}   last py {fx_py[-1]:.6f} web {fx_web[-1]:.6f}")
     print(f"    div py {s.max_div:.2e}   web {web['max_div']:.2e}  ({SWEEPS} SOR sweeps)")
 
-    print("\nwhat the SOR budget buys (python is a direct solve, so it is the target).")
-    print("'fx last' is the settled force, 'fx worst' is the peak over the run, which lands")
-    print("in the impulsive start. The iterative solve is cheap once the flow settles and")
-    print("expensive during the transient, so an averaging window that clips the transient")
-    print("inherits an error the field never shows.")
+    print("\nSOR sweeps against the direct solve, force at the last step and at its worst")
     print(f"{'sweeps':>7} {'max|div|':>10} {'fx last':>10} {'fx worst':>10} {'u rel err':>10}")
     for sweeps in (4, 8, 16, 32, 64, 128, 400):
         w = run_web(spec, steps, sweeps)

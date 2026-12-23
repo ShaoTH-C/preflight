@@ -505,8 +505,6 @@ def residual_vs_coefficients(sweeps):
         print(f"\nresidual spans {span:.0f}x across the budgets tried, "
               f"{max(r[1] for r in rows) / ref['residual']:.0e}x against the direct solve")
         print(f"worst Cd error over that range: {worst:.2%}")
-        print("for scale: 8 -> 12 cells/d moves Cd by 4.7%, the statistics SEM is "
-              "0.07%, penalty_iters=4 leaves 0.22%")
 
     OUT.mkdir(exist_ok=True)
     with open(OUT / "pressure_residual.json", "w", encoding="utf-8") as f:
