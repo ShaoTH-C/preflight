@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>preflight: a 2D wind tunnel in the browser</title>
+    <meta name="description" content="2D Navier-Stokes around cylinders, wing sections and propellers, solved in the browser with WebGPU." />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <script type="module" crossorigin src="./assets/index-BsAOJyZj.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CbsEDko1.css">
+  </head>
+  <body>
+    <script>
+      // registered before the module, so one that fails to load is caught too
+      var failures = 0;
+      window.wakelabFail = function (what) {
+        failures++;
+        var box = document.getElementById('fatal');
+        if (!box) return;
+        if (failures > 1) {
+          box.dataset.more = failures - 1;
+          return;
+        }
+        box.hidden = false;
+        box.textContent = 'preflight did not start: ' + what;
+        var status = document.getElementById('status');
+        if (status) {
+          status.textContent = 'stopped';
+          status.dataset.error = '1';
+        }
+      };
+      addEventListener('error', function (e) {
+        // a stylesheet or image that fails lands here without a message
+        window.wakelabFail(e.message
+          || (e.target && e.target.src ? 'could not load ' + e.target.src : 'script error'));
+      });
+      addEventListener('unhandledrejection', function (e) {
+        window.wakelabFail((e.reason && e.reason.message) || String(e.reason));
+      });
+      // A module that never runs throws nothing
+      setTimeout(function () {
+        if (!window.wakelabAlive) window.wakelabFail('the application module never ran');
+      }, 15000);
+      setTimeout(function () {
+        if (window.wakelabReady || failures) return;
+        var status = document.getElementById('status');
+        if (status && status.dataset.error !== '1') {
+          status.textContent = 'still setting up after 60 s; a large grid on a slow GPU can'
+            + ' take this long';
+          status.dataset.stalled = '1';
+        }
+      }, 60000);
+    </script>
+
+    <header>
+      <h1>preflight</h1>
+      <button id="lang" type="button">中文</button>
+    </header>
+
+    <p class="blocked" id="fatal" hidden></p>
+
+    <main>
+      <section class="tunnel">
+        <div class="bar">
+          <button id="toggle" type="button" class="go" data-t="start">Start</button>
+          <button id="reset" type="button" data-t="restart">Restart</button>
+          <label class="pick"><span data-t="show">Show</span> <select id="field-pick"></select></label>
+          <p class="cases"><span data-t="try">Try</span> <span id="cases"></span></p>
+        </div>
+
+        <div class="stage" id="stage">
+          <canvas id="field"></canvas>
+          <canvas id="ghost"></canvas>
+        </div>
+        <div class="under">
+          <p id="legend"></p>
+          <p id="status"></p>
+        </div>
+        <p class="hint" id="hint" data-t="hint"></p>
+        <p class="advice" id="device" hidden></p>
+
+        <div class="readouts" id="readouts"></div>
+        <div id="per-body"></div>
+      </section>
+
+      <aside id="controls"></aside>
+
+      <section class="detail">
+        <h2 data-t="trust">Can these numbers be trusted?</h2>
+        <p class="verdict" id="verdict"></p>
+        <div id="checks"></div>
+
+        <h2><span data-t="history">Force history</span> <span class="key">Cd</span> <span class="key cl">Cl</span></h2>
+        <canvas id="trace"></canvas>
+
+        <details>
+          <summary data-t="more">All numbers</summary>
+          <div id="all"></div>
+        </details>
+        <details>
+          <summary data-t="raw">Raw output</summary>
+          <pre id="raw"></pre>
+          <p class="links">
+            <a id="dl-txt" href="#" download="preflight.txt" data-t="getTxt">download .txt</a>
+            <a id="dl-csv" href="#" download="preflight.csv" data-t="getCsv">download .csv</a>
+          </p>
+        </details>
+        <p class="links foot">
+          <a href="https://github.com/ShaoTH-C/preflight/tree/main/wakelab" data-t="source">source and method</a>
+        </p>
+      </section>
+    </main>
+  </body>
+</html>
