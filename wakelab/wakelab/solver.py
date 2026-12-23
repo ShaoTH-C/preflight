@@ -28,7 +28,7 @@ class Solver:
         self.spec = spec
         d, f, t, n = spec.domain, spec.flow, spec.time, spec.numerics
         if f.inlet != "uniform":
-            raise NotImplementedError(f"inlet={f.inlet!r} is not implemented yet")
+            raise NotImplementedError(f"inlet={f.inlet!r}, only uniform is supported")
         self.nx, self.ny, self.h = d.nx, d.ny, d.h
         self.nu = spec.nu
         self.beta = n.blend if n.convection == "blend" else (1.0 if n.convection == "upwind" else 0.0)

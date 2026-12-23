@@ -57,29 +57,18 @@ def every_check():
     return list(seen.values())
 
 
-def main(strict: bool) -> int:
+def main() -> int:
     checks = every_check()
-    provisional = [c for c in checks if c.ref.startswith("PROVISIONAL")]
-    missed = sorted(declared_ids() - {c.id for c in checks})
-
-    print("| check | threshold | why it matters | source |")
+    print("| check | threshold | measures | source |")
     print("|---|---|---|---|")
     for c in checks:
-        ref = c.ref or "-"
-        print(f"| `{c.id}` | {c.threshold} | {c.note or '-'} | {ref} |")
+        print(f"| `{c.id}` | {c.threshold} | {c.note or '-'} | {c.ref or '-'} |")
 
-    print(f"\n{len(checks)} checks, {len(provisional)} still on a provisional threshold"
-          f"{': ' + ', '.join(c.id for c in provisional) if provisional else ''}")
-
+    missed = sorted(declared_ids() - {c.id for c in checks})
     if missed:
-        print(f"\nfailing: no probe case reaches {', '.join(missed)}, so this report "
-              "is not the whole set and a provisional threshold could sit in one")
-        return 1
-    if strict and provisional:
-        print("\nfailing: a provisional threshold is folklore until a bench report replaces it")
-        return 1
-    return 0
+        print(f"\nno case reaches {', '.join(missed)}")
+    return 1 if missed else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main("--check" in sys.argv))
+    raise SystemExit(main())

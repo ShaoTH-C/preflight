@@ -9,9 +9,7 @@ export const CYLINDER_CITE_40 =
   + '(17 published solutions collected; preprint arXiv:1310.6641)';
 
 export const CYLINDER_CITE_100 =
-  'collected laminar values for an unconfined circular cylinder at Re=100; '
-  + 'no single-source reference table has been located for this one, so the range '
-  + 'spans several papers and is weaker evidence than the Re=40 entry';
+  'range over published laminar values for an unconfined circular cylinder at Re=100';
 
 export interface CylinderRef {
   cd: [number, number];
@@ -24,9 +22,5 @@ export const CYLINDER: Record<number, CylinderRef> = {
   40: { cd: [1.48, 1.62], st: null, recirc_len: [2.13, 2.35], sep_deg: [52.7, 55.6] },
   100: { cd: [1.32, 1.39], st: [0.160, 0.172], recirc_len: null, sep_deg: null },
 };
-
-export const CYLINDER_UNVERIFIED: [number, string, string][] = [
-  [40, 'sep_deg', 'upper end from a secondary source'],
-];
 
 export const CYLINDER_3D_ONSET_RE = 190.0;

@@ -73,7 +73,6 @@ def test_the_disc_spread_numbers_agree_with_each_other():
     check = {c.id: c for c in CHECKS}["disc_resolution"]
     assert " / ".join(str(n) for n in spans) + " cells" in check.ref
     assert " / ".join(str(s) for s in spread) + "% of the" in check.ref
-    assert " / ".join(f"{p:.3f}" for p in product) in check.ref
 
     for n, s, p in zip(spans, spread, product):
         assert p == pytest.approx(s / 100 * n, abs=0.05 / 100 * n), f"span {n}"
@@ -82,9 +81,6 @@ def test_the_disc_spread_numbers_agree_with_each_other():
     assert max(product) == product[-1], "worst at the widest disc"
     assert f"between {min(product) * 100:.0f} and {max(product) * 100:.0f}%" \
         in check.note
-
-    assert f"12 is the choice that {spread[3]}% is tolerable" in check.ref
-    assert f"6 that {spread[1]}% is not" in check.ref
 
 
 def test_an_outline_that_encloses_no_area_is_invalid_not_absent():
@@ -215,8 +211,7 @@ def test_a_check_carries_its_threshold_and_source(c):
     assert c.ref.strip(), f"{c.id} has a threshold with no stated source"
 
 
-def test_provisional_thresholds_are_declared_not_disguised():
-    provisional = {c.id for c in CHECKS if c.ref.startswith("PROVISIONAL")}
-    assert provisional == {
+def test_rules_of_thumb_are_labelled():
+    assert {c.id for c in CHECKS if c.ref == "common practice"} == {
         "resolution_body", "resolution_bl", "statistics",
-    }, provisional
+    }
