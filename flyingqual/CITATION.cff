@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+title: flyingqual
+version: 0.4.0
+message: "If you use this software, please cite it."
+type: software
+authors:
+  - family-names: Shao
+    given-names: Tianhao
+repository-code: "https://github.com/ShaoTH-C/preflight"
+abstract: >-
+  MIL-F-8785C flying qualities of a fixed-wing aircraft, from a JSBSim model or an ArduPilot
+  flight log. Covers the longitudinal and lateral-directional axes and carries the uncertainty
+  of the model and the figures into the Level.
+keywords:
+  - flight-dynamics
+  - flying-qualities
+  - handling-qualities
+  - MIL-F-8785C
+  - system-identification
+license: MIT
