@@ -110,9 +110,9 @@ class Panel(QWidget):
         lay.addWidget(_heading("Force history"))
         self.trace = Trace()
         lay.addWidget(self.trace)
-        self.trace_caption = QLabel()
-        self.trace_caption.setProperty("role", "hint")
-        lay.addWidget(self.trace_caption)
+        legend = QLabel("cd in blue, cl in red")
+        legend.setProperty("role", "hint")
+        lay.addWidget(legend)
 
         lay.addWidget(_heading("Raw output"))
         self.raw = QPlainTextEdit()
@@ -166,10 +166,6 @@ class Panel(QWidget):
         if trace is not None:
             t, cd, cl = trace
             self.trace.set_series(t, cd, cl, spec.time.t_stats_start)
-            n = int(np.sum(np.asarray(t) >= spec.time.t_stats_start)) if t else 0
-            self.trace_caption.setText(
-                f"cd in blue, cl in red. {n} of {len(t)} samples are in the shaded "
-                f"averaging window, which opens at t = {spec.time.t_stats_start:g}.")
 
         self.raw.setPlainText(json.dumps(result.to_dict(), indent=2))
 
@@ -194,11 +190,9 @@ def _checks_html(checks) -> str:
     out = []
     for c in checks:
         colour = STATUS_COLOUR.get(c.status, INK).name()
-        measured = "" if c.measured is None else f" measured {c.measured:.4g},"
-        ref = f' <span style="color:#999">{escape(c.ref)}</span>' if c.ref else ""
+        measured = "" if c.measured is None else f" {c.measured:.4g}"
         out.append(
             f'<div style="margin-bottom:5px">'
-            f'<b style="color:{colour}">{c.status}</b> '
-            f'<b>{c.id}</b> -{measured} against {escape(c.threshold)}<br>'
-            f'<span style="color:#555">{escape(c.note)}</span>{ref}</div>')
+            f'<b style="color:{colour}">{c.status}</b> <b>{c.id}</b>{measured}<br>'
+            f'<span style="color:#555">{escape(c.threshold)}</span></div>')
     return "".join(out)
