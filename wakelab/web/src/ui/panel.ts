@@ -40,6 +40,9 @@ const NOT_GATING: Record<MetricKey, readonly string[]> = {
   st: ['force_consistency'],
 };
 
+// d/U, the impulsive start is a hundred times anything after it
+const JOLT = 2;
+
 const PERCENT = ['blockage', 'geometry', 'body_leakage', 'shedding_peak', 'force_consistency'];
 
 function num(x: number | null | undefined): string {
@@ -266,12 +269,12 @@ export class Panel {
     const t1 = d.series.t[n - 1];
     const sx = (t: number) => ((t - t0) / Math.max(1e-9, t1 - t0)) * w;
 
-    const i0 = d.series.from(d.tStatsStart);
-    const scaled = n - i0 >= 8 ? i0 : 0;
+    const settled = d.series.from(JOLT);
+    const first = n - settled >= 8 ? settled : 0;
 
-    if (scaled > 0) {
+    if (t1 > d.tStatsStart) {
       ctx.fillStyle = '#eef0f4';
-      ctx.fillRect(sx(d.tStatsStart), 0, w - sx(d.tStatsStart), h);
+      ctx.fillRect(sx(Math.max(t0, d.tStatsStart)), 0, w, h);
     }
 
     ctx.save();
@@ -282,13 +285,13 @@ export class Panel {
     for (const [values, colour] of [[d.series.cd, '#23272e'], [d.series.cl, '#2f68b2']] as const) {
       let lo = Infinity;
       let hi = -Infinity;
-      for (let i = scaled; i < n; i++) {
+      for (let i = first; i < n; i++) {
         if (!Number.isFinite(values[i])) continue;
         lo = Math.min(lo, values[i]);
         hi = Math.max(hi, values[i]);
       }
       if (!Number.isFinite(lo)) continue;
-      const pad = Math.max(1e-6, (hi - lo) * 0.12);
+      const pad = Math.max(0.01, (hi - lo) * 0.12);
       const a = lo - pad;
       const b = hi + pad;
       ctx.beginPath();
