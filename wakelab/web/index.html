@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>wakelab: a 2D wind tunnel in the browser</title>
+    <title>preflight: a 2D wind tunnel in the browser</title>
     <meta name="description" content="2D Navier-Stokes around cylinders, wing sections and propellers, solved in the browser with WebGPU." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
@@ -20,7 +20,7 @@
           return;
         }
         box.hidden = false;
-        box.textContent = 'wakelab did not start: ' + what;
+        box.textContent = 'preflight did not start: ' + what;
         var status = document.getElementById('status');
         if (status) {
           status.textContent = 'stopped';
@@ -51,7 +51,7 @@
     </script>
 
     <header>
-      <h1>wakelab</h1>
+      <h1>preflight</h1>
       <button id="lang" type="button">中文</button>
     </header>
 
@@ -99,8 +99,8 @@
           <summary data-t="raw">Raw output</summary>
           <pre id="raw"></pre>
           <p class="links">
-            <a id="dl-txt" href="#" download="wakelab.txt" data-t="getTxt">download .txt</a>
-            <a id="dl-csv" href="#" download="wakelab.csv" data-t="getCsv">download .csv</a>
+            <a id="dl-txt" href="#" download="preflight.txt" data-t="getTxt">download .txt</a>
+            <a id="dl-csv" href="#" download="preflight.csv" data-t="getCsv">download .csv</a>
           </p>
         </details>
         <p class="links foot">

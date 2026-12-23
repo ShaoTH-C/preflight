@@ -187,7 +187,7 @@ function rawReport(summary: ReturnType<typeof stats>): string {
   const pad = (k: string) => k.padEnd(16, ' ');
   const lines = [
     `case            ${s.name}`,
-    `solver          wakelab webgpu, red-black SOR to a fixed budget`,
+    `solver          preflight webgpu, red-black SOR to a fixed budget`,
     `adapter         ${solver.adapterName}`,
     '',
     `${pad('grid')}${s.domain.nx} x ${s.domain.ny} = ${s.domain.nx * s.domain.ny} cells`,
