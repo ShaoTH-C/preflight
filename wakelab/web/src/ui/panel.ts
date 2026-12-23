@@ -61,7 +61,9 @@ function measured(c: Check): string {
 }
 
 function coef(x: number | null | undefined, places = 4): string {
-  return x === null || x === undefined || !Number.isFinite(x) ? '' : x.toFixed(places);
+  if (x === null || x === undefined || !Number.isFinite(x)) return '';
+  const s = x.toFixed(places);
+  return Number(s) === 0 ? s.replace('-', '') : s;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
