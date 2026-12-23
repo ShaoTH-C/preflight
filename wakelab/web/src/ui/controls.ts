@@ -438,8 +438,6 @@ export class Controls {
   private bodyUis: ItemUi[] = [];
   private diskUis: ItemUi[] = [];
   private painters: (() => void)[] = [];
-  private viewNote: HTMLParagraphElement;
-  private noBodies: HTMLParagraphElement;
   private sweepRow: Row;
   private costNote: HTMLParagraphElement;
   private rate = 0;
@@ -471,8 +469,6 @@ export class Controls {
 
     const bodyGroup = group(host, T.bodies);
     this.bodyHost = el('div');
-    this.noBodies = el('p', 'hint', T.noBody);
-    bodyGroup.append(this.noBodies);
     const addBody = el('button', 'add', T.addBody);
     addBody.onclick = () => {
       s.bodies.push(addedBody(s));
@@ -499,8 +495,6 @@ export class Controls {
       this.rebuildLists();
       this.commit('rebuild');
     };
-    this.viewNote = el('p', 'hint', T.topNote);
-    grid.append(this.viewNote);
     this.simple(grid, T.cells, [4, 32, 2],
       () => s.cellsPerD, (v) => { s.cellsPerD = v; }, () => String(s.cellsPerD), 'rebuild');
     this.simple(grid, T.length, [8, 60, 2],
@@ -811,9 +805,6 @@ export class Controls {
     }
     for (const p of this.painters) p();
     for (const u of [...this.bodyUis, ...this.diskUis]) u.refresh();
-
-    this.noBodies.hidden = s.bodies.length > 0;
-    this.viewNote.hidden = s.view === 'side';
 
     const starved = s.sorSweeps < SOR_DIVERGES_BELOW;
     this.sweepRow.note.hidden = !starved;

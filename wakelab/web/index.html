@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>wakelab: a 2D wind tunnel in the browser</title>
-    <meta name="description" content="Drag a cylinder, a wing section or a propeller around in a 2D Navier-Stokes wind tunnel that runs on your graphics card, and see which of its numbers hold up." />
+    <meta name="description" content="2D Navier-Stokes around cylinders, wing sections and propellers, solved in the browser with WebGPU." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
@@ -52,8 +52,6 @@
 
     <header>
       <h1>wakelab</h1>
-      <p class="lede" data-t="lede">A 2D wind tunnel that runs on your graphics card. Drag the
-        body, change the flow, and see which of the numbers hold up.</p>
       <button id="lang" type="button">中文</button>
     </header>
 
@@ -90,9 +88,8 @@
         <p class="verdict" id="verdict"></p>
         <div id="checks"></div>
 
-        <h2 data-t="history">Force history</h2>
+        <h2><span data-t="history">Force history</span> <span class="key">Cd</span> <span class="key cl">Cl</span></h2>
         <canvas id="trace"></canvas>
-        <p class="hint" id="trace-caption"></p>
 
         <details>
           <summary data-t="more">All numbers</summary>

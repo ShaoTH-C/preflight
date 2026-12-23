@@ -46,8 +46,6 @@ h1 {
   letter-spacing: -.01em;
 }
 
-.lede { margin: 0; flex: 1; color: var(--soft); }
-
 h2 {
   font-size: 15px;
   font-weight: 650;
@@ -175,7 +173,6 @@ main {
 .still .bar, .still .under, .still #hint, .still .readouts, .still #per-body,
 .still #controls, .still .detail > :not(.foot) { display: none !important; }
 .still main { display: block; }
-.still .lede { max-width: 88ch; }
 
 .readouts {
   display: grid;
@@ -225,16 +222,15 @@ td:last-child, th:last-child { padding-right: 0; }
 td.num { font-family: var(--mono); font-size: 12.5px; }
 td.need { white-space: nowrap; }
 
-td .sub { color: var(--soft); margin-left: 8px; }
-
 #per-body h2 { margin-top: 18px; }
 
 details { margin-top: 14px; }
 summary { cursor: pointer; font-weight: 600; }
-details > div, details > pre, details > dl { margin-top: 8px; }
+details > div, details > pre { margin-top: 8px; }
 
-.evidence dt { font: 12.5px/1.5 var(--mono); margin-top: 10px; }
-.evidence dd { margin: 0; font-size: 13px; color: var(--soft); max-width: 86ch; }
+.key { margin-left: 14px; font-size: 13px; font-weight: 400; }
+.key::before { content: ''; display: inline-block; width: 16px; margin-right: 5px; border-top: 2px solid; vertical-align: 4px; }
+.key.cl { color: var(--blue); }
 
 #trace { width: 100%; height: 120px; display: block; background: var(--card); border: 1px solid var(--rule); }
 
@@ -291,7 +287,6 @@ button.add { margin-top: 4px; }
 @media (max-width: 860px) {
   header, main, #fatal { padding-left: 16px; padding-right: 16px; }
   header { flex-wrap: wrap; gap: 4px 16px; }
-  .lede { flex-basis: 100%; order: 3; }
 
   main {
     grid-template-columns: minmax(0, 1fr);
@@ -311,7 +306,6 @@ button.add { margin-top: 4px; }
   #checks tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 7px 0; border-bottom: 1px solid var(--rule); }
   #checks thead { display: none; }
   #checks td { border: 0; padding: 0; }
-  #checks td .sub { display: block; margin: 0; }
   #checks td.need { grid-column: 1; grid-row: 2; color: var(--soft); }
   #checks td.num { grid-column: 2; grid-row: 1; }
   #checks td.res { grid-column: 2; grid-row: 2; text-align: right; }

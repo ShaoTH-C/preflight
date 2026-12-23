@@ -25,14 +25,11 @@ export function switchLang() {
 interface CheckText {
   name: string;
   need: string;
-  why: string;
 }
 
 const en = {
   other: '中文',
   comma: ', ',
-  lede: 'A 2D wind tunnel that runs on your graphics card. Drag the body, change the flow,'
-    + ' and see which of the numbers hold up.',
   start: 'Start',
   pause: 'Pause',
   restart: 'Restart',
@@ -58,18 +55,14 @@ const en = {
     + (sweeps === null ? 'More pressure sweeps or a finer grid usually fixes it.'
       : `${sweeps} pressure sweeps is too few; use 8 or more.`),
 
-  noGpu: 'A 2D wind tunnel that runs on your graphics card. It needs WebGPU, which this browser'
-    + ' does not offer; current versions of Chrome, Edge and Safari do. Below is a recording:'
-    + ' a cylinder at Re = 100, blue and red for the two directions of spin.',
+  noGpu: 'This browser has no WebGPU, so this is a recording of a cylinder at Re = 100.',
 
   flow: 'Flow',
   re: 'Reynolds number',
   slice: 'slice',
   side: 'side view',
   top: 'top view',
-  topNote: 'A wing\'s lift points out of this plane, so there is none here.',
   bodies: 'Bodies',
-  noBody: 'No body: the propellers push on open flow, so there is no drag to report.',
   addBody: 'add body',
   remove: 'remove',
   shape: 'shape',
@@ -137,14 +130,10 @@ const en = {
   allPass: (n: number) => `All ${n} checks pass.`,
   notAll: (bad: number, n: number) => `Not yet: ${bad} of ${n} checks do not pass.`,
   head: { check: 'check', measured: 'measured', need: 'needs', result: 'result' },
-  evidence: 'Where each threshold comes from',
 
   perBody: 'Each body',
   perBodyHead: ['body', 'divided by', 'Cd', 'Cd rms', 'Cl', 'Cl rms'],
   history: 'Force history',
-  historyEmpty: 'Appears once the solve runs.',
-  historyText: (cd: string, cl: string, window: boolean) => `Cd (dark) ${cd}, Cl (blue) ${cl}`
-    + `${window ? ', over the shaded averaging window' : ''}. Each has its own scale.`,
   more: 'All numbers',
   rows: {
     div: 'max |div u|', cfl: 'max CFL', rate: 'speed', window: 'averaging window',
@@ -176,73 +165,31 @@ const en = {
   advance: (v: string) => `${v} d/U per second`,
 
   checks: {
-    cfl: { name: 'Time step', need: 'CFL ≤ 0.5', why: 'past about 0.7 the solve blows up' },
-    diffusion_number: {
-      name: 'Viscous time step', need: '≤ 0.1', why: 'past 0.125 the solve blows up',
-    },
-    pressure_residual: {
-      name: 'Leftover divergence', need: '≤ 0.01', why: 'what the pressure solve left behind',
-    },
-    physics_regime: {
-      name: 'Flow is still 2D', need: 'Re < 190',
-      why: 'above this the real wake is three-dimensional, however fine the grid',
-    },
-    plan_view: {
-      name: 'Top view', need: 'side view', why: 'none of these are aircraft coefficients',
-    },
-    multi_body: {
-      name: 'Several bodies', need: 'one body',
-      why: 'the totals add every body up; read the table of each body instead',
-    },
-    actuator_disc: {
-      name: 'Propeller model', need: 'nothing clears this',
-      why: 'thrust only: no blades, no swirl, no tip vortices',
-    },
-    disc_resolution: {
-      name: 'Cells across the propeller', need: '≥ 12', why: 'fewer, and the push gets lumpy',
-    },
-    section_regime: {
-      name: 'Boundary layer / thickness', need: '≤ 0.3',
-      why: 'a thicker layer buries the section and it acts like a blunt body',
-    },
-    resolution_body: {
-      name: 'Cells across the body', need: '≥ 20', why: 'counted at its thinnest',
-    },
-    resolution_bl: {
-      name: 'Cells in the wall layer', need: '≥ 3', why: 'with fewer, the grid sets the drag',
-    },
-    blockage: {
-      name: 'Channel blockage', need: '≤ 5%', why: 'a tight channel inflates the drag',
-    },
-    domain_upstream: {
-      name: 'Room ahead', need: '≥ 8 d', why: 'too close, and the inlet pushes on the body',
-    },
-    domain_downstream: {
-      name: 'Room behind', need: '≥ 10 d', why: 'too short, and the outlet reaches the wake',
-    },
-    geometry: {
-      name: 'Shape on the grid', need: '≤ 1% off', why: 'area the solver sees against the real one',
-    },
-    body_leakage: {
-      name: 'Flow through the body', need: '≤ 0.5%', why: 'the drag is off by at most half of this',
-    },
-    statistics: {
-      name: 'Averaging time', need: '≥ 10 cycles', why: 'a short average depends on where it stops',
-    },
-    shedding_peak: {
-      name: 'One clear frequency', need: '≥ 80%', why: 'share of the lift signal in a single peak',
-    },
-    force_consistency: {
-      name: 'Force computed twice', need: 'within 5%',
-      why: 'only the Python solver has a second way to get the force',
-    },
+    cfl: { name: 'Time step', need: 'CFL ≤ 0.5' },
+    diffusion_number: { name: 'Viscous time step', need: '≤ 0.1' },
+    pressure_residual: { name: 'Residual divergence', need: '≤ 0.01' },
+    physics_regime: { name: 'Flow is still 2D', need: 'Re < 190' },
+    plan_view: { name: 'Slice', need: 'side view' },
+    multi_body: { name: 'Bodies', need: '1' },
+    actuator_disc: { name: 'Propellers', need: '0' },
+    disc_resolution: { name: 'Cells across the propeller', need: '≥ 12' },
+    section_regime: { name: 'Boundary layer / thickness', need: '≤ 0.3' },
+    resolution_body: { name: 'Cells across the body', need: '≥ 20' },
+    resolution_bl: { name: 'Cells in the wall layer', need: '≥ 3' },
+    blockage: { name: 'Channel blockage', need: '≤ 5%' },
+    domain_upstream: { name: 'Upstream distance', need: '≥ 8 d' },
+    domain_downstream: { name: 'Downstream distance', need: '≥ 10 d' },
+    geometry: { name: 'Shape error', need: '≤ 1%' },
+    body_leakage: { name: 'Flow through the body', need: '≤ 0.5%' },
+    statistics: { name: 'Averaging time', need: '≥ 10 cycles' },
+    shedding_peak: { name: 'Main frequency share', need: '≥ 80%' },
+    force_consistency: { name: 'Two force methods apart', need: '≤ 5%' },
   } as Record<string, CheckText>,
 };
 
 const zh: typeof en = {
   other: 'English',
   comma: '，',
-  lede: '在你的显卡上实时运行的二维风洞。拖动物体，改变来流，看哪些数字站得住。',
   start: '开始',
   pause: '暂停',
   restart: '重来',
@@ -267,17 +214,14 @@ const zh: typeof en = {
     + (sweeps === null ? '增加压力迭代次数或加密网格通常可以解决。'
       : `压力迭代 ${sweeps} 次太少，至少要 8 次。`),
 
-  noGpu: '在显卡上实时运行的二维风洞。它需要 WebGPU，这个浏览器不支持；新版的 Chrome、Edge 和'
-    + ' Safari 都可以。下面是录像：Re = 100 的圆柱绕流，蓝色和红色是两个旋转方向。',
+  noGpu: '这个浏览器不支持 WebGPU，下面是 Re = 100 圆柱绕流的录像。',
 
   flow: '来流',
   re: '雷诺数',
   slice: '切面',
   side: '侧视',
   top: '俯视',
-  topNote: '机翼的升力垂直于这个平面，这里没有升力。',
   bodies: '物体',
-  noBody: '没有物体：螺旋桨直接推动气流，没有阻力可言。',
   addBody: '添加物体',
   remove: '删除',
   shape: '形状',
@@ -339,14 +283,10 @@ const zh: typeof en = {
   allPass: (n) => `${n} 项检查全部通过。`,
   notAll: (bad, n) => `还不行：${n} 项检查里有 ${bad} 项没通过。`,
   head: { check: '检查', measured: '实测', need: '要求', result: '结果' },
-  evidence: '每个阈值的出处（英文）',
 
   perBody: '各个物体',
   perBodyHead: ['物体', '参考长度', 'Cd', 'Cd rms', 'Cl', 'Cl rms'],
   history: '受力曲线',
-  historyEmpty: '开始计算后显示。',
-  historyText: (cd, cl, window) => `Cd（深色）${cd}，Cl（蓝色）${cl}`
-    + `${window ? '，取自阴影部分的平均窗口' : ''}。两条线各用各的刻度。`,
   more: '全部数值',
   rows: {
     div: '最大 |div u|', cfl: '最大 CFL', rate: '速度', window: '平均窗口', samples: '样本数',
@@ -376,35 +316,25 @@ const zh: typeof en = {
   advance: (v) => `每秒 ${v} d/U`,
 
   checks: {
-    cfl: { name: '时间步长', need: 'CFL ≤ 0.5', why: '超过 0.7 左右会发散' },
-    diffusion_number: { name: '粘性时间步长', need: '≤ 0.1', why: '超过 0.125 会发散' },
-    pressure_residual: { name: '残余散度', need: '≤ 0.01', why: '压力求解之后剩下的误差' },
-    physics_regime: {
-      name: '流动仍是二维', need: 'Re < 190', why: '再高，真实尾流就是三维的，网格多细都没用',
-    },
-    plan_view: { name: '俯视切面', need: '侧视', why: '这里的数都不是整机的气动系数' },
-    multi_body: {
-      name: '多个物体', need: '一个物体', why: '总数是所有物体加在一起，请看各个物体的表',
-    },
-    actuator_disc: {
-      name: '螺旋桨模型', need: '无法通过', why: '只有推力，没有桨叶、旋流和桨尖涡',
-    },
-    disc_resolution: { name: '螺旋桨上的网格数', need: '≥ 12', why: '太少时推力分布不均匀' },
-    section_regime: {
-      name: '边界层 / 厚度', need: '≤ 0.3', why: '边界层太厚会盖住翼型，表现得像钝体',
-    },
-    resolution_body: { name: '物体上的网格数', need: '≥ 20', why: '按最薄处计算' },
-    resolution_bl: { name: '壁面层里的网格数', need: '≥ 3', why: '太少时阻力由网格决定' },
-    blockage: { name: '通道堵塞比', need: '≤ 5%', why: '通道太窄会抬高阻力' },
-    domain_upstream: { name: '前方距离', need: '≥ 8 d', why: '太近时入口会影响物体' },
-    domain_downstream: { name: '后方距离', need: '≥ 10 d', why: '太短时出口会影响尾流' },
-    geometry: { name: '网格上的形状', need: '误差 ≤ 1%', why: '求解器看到的面积与真实面积之差' },
-    body_leakage: { name: '穿过物体的流量', need: '≤ 0.5%', why: '阻力误差不超过它的一半' },
-    statistics: { name: '平均时长', need: '≥ 10 个周期', why: '太短时结果取决于停在哪一刻' },
-    shedding_peak: { name: '单一频率', need: '≥ 80%', why: '升力信号集中在一个峰里的比例' },
-    force_consistency: {
-      name: '受力的第二种算法', need: '相差 5% 以内', why: '只有 Python 版有第二种算法',
-    },
+    cfl: { name: '时间步长', need: 'CFL ≤ 0.5' },
+    diffusion_number: { name: '粘性时间步长', need: '≤ 0.1' },
+    pressure_residual: { name: '残余散度', need: '≤ 0.01' },
+    physics_regime: { name: '流动仍是二维', need: 'Re < 190' },
+    plan_view: { name: '切面', need: '侧视' },
+    multi_body: { name: '物体数量', need: '1' },
+    actuator_disc: { name: '螺旋桨数量', need: '0' },
+    disc_resolution: { name: '螺旋桨上的网格数', need: '≥ 12' },
+    section_regime: { name: '边界层 / 厚度', need: '≤ 0.3' },
+    resolution_body: { name: '物体上的网格数', need: '≥ 20' },
+    resolution_bl: { name: '边界层内的网格数', need: '≥ 3' },
+    blockage: { name: '通道堵塞比', need: '≤ 5%' },
+    domain_upstream: { name: '上游距离', need: '≥ 8 d' },
+    domain_downstream: { name: '下游距离', need: '≥ 10 d' },
+    geometry: { name: '形状误差', need: '≤ 1%' },
+    body_leakage: { name: '穿过物体的流量', need: '≤ 0.5%' },
+    statistics: { name: '平均时长', need: '≥ 10 个周期' },
+    shedding_peak: { name: '主频占比', need: '≥ 80%' },
+    force_consistency: { name: '两种受力算法之差', need: '≤ 5%' },
   },
 };
 

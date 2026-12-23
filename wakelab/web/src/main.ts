@@ -101,7 +101,6 @@ const panel = new Panel(
     all: pick('all'),
   },
   pick<HTMLCanvasElement>('trace'),
-  pick('trace-caption'),
 );
 const series = new Series();
 
@@ -504,7 +503,8 @@ pick('reset').onclick = () => void rebuild();
 view.onMove = (target, x, y) => controls.moveItem(target.kind, target.index, x, y);
 
 function showRecording() {
-  document.querySelector('.lede')!.textContent = T.noGpu;
+  const note = document.createElement('p');
+  note.textContent = T.noGpu;
   const clip = document.createElement('video');
   clip.src = './wake.mp4';
   clip.poster = './wake.jpg';
@@ -514,6 +514,7 @@ function showRecording() {
   clip.playsInline = true;
   clip.controls = true;
   pick('stage').replaceChildren(clip);
+  pick('stage').before(note);
   document.body.classList.add('still');
   window.wakelabReady = true;
 }

@@ -51,7 +51,8 @@ function num(x: number | null | undefined): string {
 }
 
 function measured(c: Check): string {
-  if (c.measured === null || !Number.isFinite(c.measured)) return '';
+  if (c.id === 'plan_view') return T.top;
+  if (c.measured === null || !Number.isFinite(c.measured)) return '–';
   if (PERCENT.includes(c.id)) return `${Number((100 * c.measured).toPrecision(2))}%`;
   return String(Number(c.measured.toPrecision(3)));
 }
@@ -127,21 +128,17 @@ export class Panel {
   private checkTable = table(
     [T.head.check, T.head.measured, T.head.need, T.head.result], [1],
   );
-  private evidence = el('dl', 'evidence');
   private verdict: HTMLElement;
 
   constructor(
     hosts: PanelHosts,
     private trace: HTMLCanvasElement,
-    private traceCaption: HTMLElement,
   ) {
     this.verdict = hosts.verdict;
     hosts.readouts.append(this.cd.root, this.cl.root, this.st.root);
     this.perBodyHost = hosts.perBody;
     this.perBodyHost.append(el('h2', undefined, T.perBody), this.perBodyTable);
-    const sources = el('details');
-    sources.append(el('summary', undefined, T.evidence), this.evidence);
-    hosts.checks.append(this.checkTable, sources);
+    hosts.checks.append(this.checkTable);
     hosts.all.append(this.allTable);
     new ResizeObserver(() => {
       if (this.last) this.renderTrace(this.last);
@@ -209,19 +206,13 @@ export class Panel {
       - STATUS_ORDER.indexOf(a.status));
     this.checkTable.tBodies[0].replaceChildren(...sorted.map((c) => {
       const said = T.checks[c.id];
-      const name = el('span', undefined, said?.name ?? c.id);
-      if (said) name.append(el('span', 'sub', said.why));
       return rowOf([
-        name,
+        said?.name ?? c.id,
         measured(c),
         said?.need ?? c.threshold,
         el('span', c.status, T.status[c.status]),
       ], [undefined, 'num', 'need', 'res']);
     }));
-    this.evidence.replaceChildren(...checks.flatMap((c) => [
-      el('dt', undefined, c.id),
-      ...[c.threshold, c.note, c.ref].filter(Boolean).map((line) => el('dd', undefined, line)),
-    ]));
   }
 
   private renderAll(d: PanelData) {
@@ -269,16 +260,12 @@ export class Panel {
     ctx.clearRect(0, 0, w, h);
 
     const n = d.series.length;
-    if (n < 2) {
-      this.traceCaption.textContent = T.historyEmpty;
-      return;
-    }
+    if (n < 2) return;
 
     const t0 = d.series.t[0];
     const t1 = d.series.t[n - 1];
     const sx = (t: number) => ((t - t0) / Math.max(1e-9, t1 - t0)) * w;
 
-    // scaled to the averaging window, the first impulse is far larger
     const i0 = d.series.from(d.tStatsStart);
     const scaled = n - i0 >= 8 ? i0 : 0;
 
@@ -292,7 +279,6 @@ export class Panel {
     ctx.rect(0, 0, w, h);
     ctx.clip();
     const stride = Math.max(1, Math.floor(n / (4 * w)));
-    const bounds: string[] = [];
     for (const [values, colour] of [[d.series.cd, '#23272e'], [d.series.cl, '#2f68b2']] as const) {
       let lo = Infinity;
       let hi = -Infinity;
@@ -301,14 +287,10 @@ export class Panel {
         lo = Math.min(lo, values[i]);
         hi = Math.max(hi, values[i]);
       }
-      if (!Number.isFinite(lo)) {
-        bounds.push('');
-        continue;
-      }
+      if (!Number.isFinite(lo)) continue;
       const pad = Math.max(1e-6, (hi - lo) * 0.12);
       const a = lo - pad;
       const b = hi + pad;
-      bounds.push(`${coef(lo, 3)} … ${coef(hi, 3)}`);
       ctx.beginPath();
       for (let i = 0; i < n; i += stride) {
         const y = h - ((values[i] - a) / (b - a)) * h;
@@ -320,6 +302,5 @@ export class Panel {
       ctx.stroke();
     }
     ctx.restore();
-    this.traceCaption.textContent = T.historyText(bounds[0], bounds[1], scaled > 0);
   }
 }
